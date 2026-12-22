@@ -2,6 +2,8 @@
 
 Holiday Room is a Vite + React app. Room membership and shared game data are stored in Supabase so members can join from different phones.
 
+The roster, scoreboard, planning data, and tree race synchronize across devices. The Grinch secret-role, steal, save, and vote sequence is currently local to one device; keep that round on one device until private multiplayer role support is added.
+
 ## Local development
 
 1. Install dependencies with `npm install`.
