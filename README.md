@@ -2,9 +2,9 @@
 
 Holiday Room is a Vite + React app. Room membership and shared game data are stored in Supabase so members can join from different phones.
 
-The roster, scoreboard, planning data, and tree race synchronize across devices. The Grinch secret-role, steal, save, and vote sequence is currently local to one device; keep that round on one device until private multiplayer role support is added.
+The roster, scoreboard, planning data, tree race, and Snakes & Ladders games synchronize across devices. The Grinch secret-role, steal, save, and vote sequence is currently local to one device; keep that round on one device until private multiplayer role support is added.
 
-Play includes Solo quiz and This or That games, plus a Couples Match. Couples Match is pass-and-play on one device so answers stay private; only the final match points sync to the room scoreboard.
+Group, solo, and couples modes all use the Christmas-themed Snakes & Ladders board. Group and couples races use enrolled room members; standalone solo play is saved on the current device.
 
 ## Local development
 

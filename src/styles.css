@@ -131,6 +131,22 @@ button:not(:disabled):active {
   filter: drop-shadow(0 0 12px rgb(250 204 21 / 65%));
 }
 
+.snake-die-rolling {
+  animation: snake-dice-roll 650ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes snake-dice-roll {
+  0% {
+    transform: rotate(0) scale(1);
+  }
+  45% {
+    transform: rotate(200deg) scale(1.15);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
 .countdown-tile {
   animation: number-glow 2.4s ease-in-out infinite;
 }

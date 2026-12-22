@@ -19,39 +19,17 @@ import { supabase, supabaseConfigured } from "./supabase";
 
 const STORAGE_KEY = "holiday_room_2026_v5";
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const QUIZ = [
-  {
-    question: "How early did you start playing Christmas music?",
-    options: [
-      ["November 1st, no regrets", 10],
-      ["Mid-December", 25],
-      ["Only for the memes", 5],
-    ],
-  },
-  {
-    question: "Your Secret Santa budget is LKR 2,500. You spend:",
-    options: [
-      ["Exactly LKR 2,500", 25],
-      ["A mug and chocolates", 10],
-      ["I forgot until the last moment", 0],
-    ],
-  },
-  {
-    question: "Someone eats the last Christmas cake. You:",
-    options: [
-      ["Let it go", 25],
-      ["Add them to my naughty list", 10],
-      ["Start an investigation", 5],
-    ],
-  },
-];
-
-const THIS_OR_THAT = [
-  ["Cozy night in", "Loud house party"],
-  ["Matching PJs", "Dressed up"],
-  ["Hot cocoa", "Iced coffee"],
-  ["Early gift wrapper", "Last-minute tape chaos"],
-];
+const SNAKE_LADDERS = {
+  ladders: { 3: 18, 8: 26, 20: 38, 35: 54, 50: 67, 63: 81, 70: 90 },
+  snakes: { 16: 6, 47: 29, 56: 36, 62: 19, 88: 68, 95: 75, 99: 78 },
+};
+const SNAKE_BOARD_TILES = Array.from({ length: 10 }, (_, row) => {
+  const firstTile = (9 - row) * 10 + 1;
+  return Array.from({ length: 10 }, (_, column) => (
+    row % 2 === 0 ? firstTile + column : firstTile + 9 - column
+  ));
+}).flat();
+const SNAKE_TOKEN_COLORS = ["bg-red-600", "bg-sky-600", "bg-amber-500", "bg-violet-600", "bg-green-700", "bg-pink-600"];
 
 const DEFAULT_GRINCH_RULES = {
   grinchSurvive: 40,
@@ -77,7 +55,15 @@ const EMPTY_DATA = {
   myVote: null,
   notes: [],
   memories: [],
+  snakeGames: { group: null, solo: null, couples: null },
 };
+
+function normalizeSnakeGames(snakeGames) {
+  if (!snakeGames || typeof snakeGames !== "object" || Array.isArray(snakeGames)) {
+    return { ...EMPTY_DATA.snakeGames };
+  }
+  return { ...EMPTY_DATA.snakeGames, ...snakeGames };
+}
 
 function loadData() {
   try {
@@ -93,6 +79,7 @@ function loadData() {
       notes: Array.isArray(saved.notes) ? saved.notes : [],
       memories: Array.isArray(saved.memories) ? saved.memories : [],
       pollOptions: Array.isArray(saved.pollOptions) ? saved.pollOptions : [],
+      snakeGames: normalizeSnakeGames(saved.snakeGames),
     };
   } catch (error) {
     console.warn("Could not read the saved Holiday Room data.", error);
@@ -154,14 +141,10 @@ export default function App() {
   const [grinchRoundSummary, setGrinchRoundSummary] = useState(null);
   const [grinchPointTable, setGrinchPointTable] = useState({});
 
-  const [quizStep, setQuizStep] = useState(0);
-  const [quizScore, setQuizScore] = useState(0);
-  const [quizDone, setQuizDone] = useState(false);
-  const [totIndex, setTotIndex] = useState(0);
-  const [totChoice, setTotChoice] = useState("");
+  const [soloPlayerDraft, setSoloPlayerDraft] = useState("");
   const [couplePlayerA, setCouplePlayerA] = useState("");
   const [couplePlayerB, setCouplePlayerB] = useState("");
-  const [coupleGame, setCoupleGame] = useState(null);
+  const [snakeRolling, setSnakeRolling] = useState(false);
 
   const [pollQuestionDraft, setPollQuestionDraft] = useState("");
   const [pollOptionDraft, setPollOptionDraft] = useState("");
@@ -185,7 +168,12 @@ export default function App() {
         { event: "UPDATE", schema: "public", table: "rooms", filter: `id=eq.${roomCode}` },
         (payload) => {
           const room = payload.new;
-          const remoteData = { ...EMPTY_DATA, ...room.data, roomName: room.name };
+          const remoteData = {
+            ...EMPTY_DATA,
+            ...room.data,
+            roomName: room.name,
+            snakeGames: normalizeSnakeGames(room.data?.snakeGames),
+          };
           lastSyncedRoomRef.current = JSON.stringify({ name: room.name, data: sharedRoomData(remoteData) });
           setData((prev) => ({
             ...prev,
@@ -263,6 +251,12 @@ export default function App() {
     () => players.map((name) => ({ name, score: data.scores[name] || 0 })).sort((a, b) => b.score - a.score),
     [players, data.scores]
   );
+  const snakeGames = normalizeSnakeGames(data.snakeGames);
+  const activeSnakeGame = snakeGames[gameMode];
+  const selectedCouplePlayerA = players.includes(couplePlayerA) ? couplePlayerA : players[0] || "";
+  const selectedCouplePlayerB = players.includes(couplePlayerB) && couplePlayerB !== selectedCouplePlayerA
+    ? couplePlayerB
+    : players.find((name) => name !== selectedCouplePlayerA) || "";
 
   const notify = (message) => {
     setToast(message);
@@ -286,7 +280,13 @@ export default function App() {
     if (roomError) throw roomError;
     if (memberError) throw memberError;
     const names = members.map((member) => member.nickname);
-    const remoteData = { ...EMPTY_DATA, ...room.data, roomName: room.name, participants: names };
+    const remoteData = {
+      ...EMPTY_DATA,
+      ...room.data,
+      roomName: room.name,
+      participants: names,
+      snakeGames: normalizeSnakeGames(room.data?.snakeGames),
+    };
     names.forEach((name) => {
       if (remoteData.scores[name] === undefined) remoteData.scores[name] = 0;
     });
@@ -636,69 +636,90 @@ export default function App() {
     setGrinchPhase("result");
   };
 
-  const answerQuiz = (points) => {
-    setQuizScore((prev) => prev + points);
-    if (quizStep === QUIZ.length - 1) {
-      setQuizDone(true);
-      award(memberName, 25, "Naughty or Nice quiz");
+  const startSnakeRace = () => {
+    let gamePlayers = players;
+    if (gameMode === "solo") {
+      const soloName = memberName || soloPlayerDraft.trim();
+      if (!soloName) {
+        notify("Enter your name to start a solo race.");
+        return;
+      }
+      gamePlayers = [soloName];
+    } else if (gameMode === "couples") {
+      if (!selectedCouplePlayerA || !selectedCouplePlayerB) {
+        notify("Enroll two different players to start a couples race.");
+        return;
+      }
+      gamePlayers = [selectedCouplePlayerA, selectedCouplePlayerB];
+      setCouplePlayerA(selectedCouplePlayerA);
+      setCouplePlayerB(selectedCouplePlayerB);
+    } else if (gamePlayers.length < 2) {
+      notify("Enroll at least two players to start a group race.");
+      return;
+    }
+    const game = {
+      players: gamePlayers,
+      positions: Object.fromEntries(gamePlayers.map((name) => [name, 0])),
+      turnIndex: 0,
+      lastRoll: null,
+      lastEvent: "The race is ready. Roll the dice!",
+      status: "playing",
+      winner: "",
+    };
+    setData((prev) => ({
+      ...prev,
+      snakeGames: { ...normalizeSnakeGames(prev.snakeGames), [gameMode]: game },
+    }));
+  };
+
+  const rollSnakeDice = () => {
+    if (!activeSnakeGame || activeSnakeGame.status !== "playing" || snakeRolling) return;
+    const currentPlayer = activeSnakeGame.players[activeSnakeGame.turnIndex];
+    const roll = Math.floor(Math.random() * 6) + 1;
+    const previousPosition = activeSnakeGame.positions[currentPlayer] || 0;
+    const landingTile = previousPosition + roll;
+    let position = previousPosition;
+    let event = `${currentPlayer} rolled ${roll}.`;
+
+    if (landingTile <= 100) {
+      position = landingTile;
+      if (SNAKE_LADDERS.ladders[landingTile]) {
+        position = SNAKE_LADDERS.ladders[landingTile];
+        event += ` 🎁 Climbed a ladder to ${position}!`;
+      } else if (SNAKE_LADDERS.snakes[landingTile]) {
+        position = SNAKE_LADDERS.snakes[landingTile];
+        event += ` 🐍 Slid down to ${position}.`;
+      }
     } else {
-      setQuizStep((prev) => prev + 1);
-    }
-  };
-
-  const selectedCouplePlayerA = players.includes(couplePlayerA) ? couplePlayerA : players[0] || "";
-  const selectedCouplePlayerB = players.includes(couplePlayerB) && couplePlayerB !== selectedCouplePlayerA
-    ? couplePlayerB
-    : players.find((name) => name !== selectedCouplePlayerA) || "";
-
-  const startCoupleGame = () => {
-    if (!selectedCouplePlayerA || !selectedCouplePlayerB) {
-      notify("Enroll two different players to start the couples game.");
-      return;
-    }
-    setCouplePlayerA(selectedCouplePlayerA);
-    setCouplePlayerB(selectedCouplePlayerB);
-    setCoupleGame({
-      first: selectedCouplePlayerA,
-      second: selectedCouplePlayerB,
-      questionIndex: 0,
-      turn: "first",
-      firstChoice: null,
-      matches: 0,
-      phase: "playing",
-    });
-  };
-
-  const chooseCoupleOption = (choice) => {
-    if (!coupleGame || coupleGame.phase !== "playing") return;
-    if (coupleGame.turn === "first") {
-      setCoupleGame({ ...coupleGame, firstChoice: choice, turn: "second" });
-      return;
+      event += " You need an exact roll to reach 100.";
     }
 
-    const matches = coupleGame.matches + (coupleGame.firstChoice === choice ? 1 : 0);
-    if (coupleGame.questionIndex === THIS_OR_THAT.length - 1) {
-      const points = matches * 10;
-      setCoupleGame({ ...coupleGame, matches, phase: "result" });
-      setData((prev) => ({
+    const won = position === 100;
+    const updatedGame = {
+      ...activeSnakeGame,
+      positions: { ...activeSnakeGame.positions, [currentPlayer]: position },
+      turnIndex: won ? activeSnakeGame.turnIndex : (activeSnakeGame.turnIndex + 1) % activeSnakeGame.players.length,
+      lastRoll: roll,
+      lastEvent: event,
+      status: won ? "finished" : "playing",
+      winner: won ? currentPlayer : "",
+    };
+    setData((prev) => {
+      const scores = { ...prev.scores };
+      if (won && players.includes(currentPlayer)) scores[currentPlayer] = (scores[currentPlayer] || 0) + 50;
+      return {
         ...prev,
-        scores: {
-          ...prev.scores,
-          [coupleGame.first]: (prev.scores[coupleGame.first] || 0) + points,
-          [coupleGame.second]: (prev.scores[coupleGame.second] || 0) + points,
-        },
-      }));
-      notify(`${coupleGame.first} and ${coupleGame.second} each earned ${points} points.`);
-      return;
-    }
-
-    setCoupleGame({
-      ...coupleGame,
-      questionIndex: coupleGame.questionIndex + 1,
-      turn: "first",
-      firstChoice: null,
-      matches,
+        scores,
+        snakeGames: { ...normalizeSnakeGames(prev.snakeGames), [gameMode]: updatedGame },
+      };
     });
+    setSnakeRolling(true);
+    window.setTimeout(() => setSnakeRolling(false), 650);
+    if (won) {
+      notify(players.includes(currentPlayer)
+        ? `${currentPlayer} wins the race and earns 50 points!`
+        : `${currentPlayer} wins the race! Join a room to save leaderboard points.`);
+    }
   };
 
   const addPollOption = () => {
@@ -1339,120 +1360,163 @@ export default function App() {
               </>
             )}
 
-            {gameMode === "solo" && (
-              <>
-            <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
-              <h2 className="text-sm font-black">Solo: Naughty or Nice Quiz</h2>
-              <p className="mt-1 text-[10px] text-slate-500">Play on your own. Enrolled players earn 25 room points for finishing.</p>
-              {!quizDone ? (
-                <div className="mt-3 space-y-2">
-                  <p className="text-xs font-bold">{QUIZ[quizStep].question}</p>
-                  {QUIZ[quizStep].options.map(([label, points]) => (
-                    <button key={label} onClick={() => answerQuiz(points)} className="block w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-bold">{label}</button>
-                  ))}
+            <section className="overflow-hidden rounded-3xl border border-green-200 bg-gradient-to-br from-green-50 via-white to-red-50 p-4 shadow-sm">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-widest text-red-600">🎄 Holiday board game</p>
+                  <h2 className="mt-1 text-base font-black text-green-900">Santa&apos;s Snakes &amp; Ladders</h2>
+                  <p className="mt-1 text-[10px] text-slate-600">
+                    {gameMode === "group"
+                      ? "Race with everyone enrolled in the room."
+                      : gameMode === "solo"
+                      ? "Race to the tree on your own."
+                      : "Choose two room members and race together."}
+                    {" "}Room races sync across members&apos; phones.
+                  </p>
                 </div>
-              ) : (
-                <p className="mt-3 rounded-xl bg-green-50 px-3 py-2 text-xs font-black text-green-700">Score: {quizScore}/75</p>
-              )}
-            </section>
-
-            <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
-              <h2 className="text-sm font-black">Solo: This or That</h2>
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                {THIS_OR_THAT[totIndex].map((option) => (
-                  <button key={option} onClick={() => { setTotChoice(option); setTotIndex((totIndex + 1) % THIS_OR_THAT.length); }} className={`rounded-xl border px-2 py-4 text-xs font-black ${totChoice === option ? "border-red-600 bg-red-50" : "border-slate-200"}`}>{option}</button>
-                ))}
+                <span className="text-2xl" aria-hidden="true">🎅</span>
               </div>
-            </section>
-              </>
-            )}
 
-            {gameMode === "couples" && (
-              <section className="rounded-3xl border border-rose-200 bg-white p-4 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-black">Christmas Couple Match</h2>
-                  <span className="text-lg" aria-hidden="true">💞</span>
-                </div>
-                <p className="mt-1 text-[10px] text-slate-500">
-                  Pass one phone between two enrolled players. Answers stay on this device until both have answered.
-                </p>
-                {!coupleGame || coupleGame.phase === "result" ? (
-                  <>
-                    {players.length < 2 ? (
-                      <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-bold text-amber-800">
-                        Enroll at least two people in this room to play together.
-                      </p>
+              {(!activeSnakeGame || activeSnakeGame.status === "finished") && (
+                <div className="mt-3 space-y-2">
+                  {gameMode === "solo" && (
+                    memberName ? (
+                      <p className="rounded-xl bg-white/80 px-3 py-2 text-xs font-bold text-slate-700">Playing as {memberName}</p>
                     ) : (
-                      <div className="mt-3 grid grid-cols-2 gap-2">
+                      <label className="block text-[10px] font-bold text-slate-600">
+                        Your name
+                        <input
+                          value={soloPlayerDraft}
+                          onChange={(event) => setSoloPlayerDraft(event.target.value)}
+                          maxLength={32}
+                          className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                          placeholder="Enter your name"
+                        />
+                      </label>
+                    )
+                  )}
+                  {gameMode === "couples" && (
+                    players.length < 2 ? (
+                      <p className="rounded-xl bg-amber-50 p-3 text-xs font-bold text-amber-800">Enroll at least two people in this room first.</p>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2">
                         <label className="text-[10px] font-bold text-slate-600">
                           Player one
-                          <select
-                            value={selectedCouplePlayerA}
-                            onChange={(event) => setCouplePlayerA(event.target.value)}
-                            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900"
-                          >
+                          <select value={selectedCouplePlayerA} onChange={(event) => setCouplePlayerA(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs">
                             {players.map((name) => <option key={name} value={name}>{name}</option>)}
                           </select>
                         </label>
                         <label className="text-[10px] font-bold text-slate-600">
                           Player two
-                          <select
-                            value={selectedCouplePlayerB}
-                            onChange={(event) => setCouplePlayerB(event.target.value)}
-                            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900"
-                          >
+                          <select value={selectedCouplePlayerB} onChange={(event) => setCouplePlayerB(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs">
                             {players.filter((name) => name !== selectedCouplePlayerA).map((name) => <option key={name} value={name}>{name}</option>)}
                           </select>
                         </label>
                       </div>
-                    )}
-                    {coupleGame?.phase === "result" && (
-                      <div className="mt-3 rounded-2xl bg-rose-50 p-4 text-center">
-                        <p className="text-lg font-black text-rose-800">{coupleGame.matches}/{THIS_OR_THAT.length} matches</p>
-                        <p className="mt-1 text-xs text-rose-700">
-                          {coupleGame.first} and {coupleGame.second} each earned {coupleGame.matches * 10} points.
-                        </p>
-                      </div>
-                    )}
-                    {players.length >= 2 && (
-                      <button
-                        type="button"
-                        onClick={startCoupleGame}
-                        className="mt-3 w-full rounded-xl bg-rose-600 py-2.5 text-xs font-black text-white"
-                      >
-                        {coupleGame?.phase === "result" ? "Play Again" : "Start Couple Match"}
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <div className="mt-3 space-y-3">
-                    <div className="rounded-2xl bg-rose-50 p-3 text-center">
-                      <p className="text-[10px] font-black uppercase text-rose-700">
-                        Question {coupleGame.questionIndex + 1} of {THIS_OR_THAT.length}
-                      </p>
-                      <p className="mt-1 text-xs font-bold">
-                        {coupleGame.turn === "first" ? coupleGame.first : coupleGame.second}, choose privately
-                      </p>
-                      {coupleGame.turn === "second" && (
-                        <p className="mt-1 text-[10px] text-slate-600">First answer locked. Please don&apos;t reveal it.</p>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      {THIS_OR_THAT[coupleGame.questionIndex].map((option, index) => (
-                        <button
-                          key={option}
-                          type="button"
-                          onClick={() => chooseCoupleOption(index)}
-                          className="rounded-xl border border-rose-200 bg-white px-2 py-4 text-xs font-black"
+                    )
+                  )}
+                  {gameMode === "group" && players.length < 2 && (
+                    <p className="rounded-xl bg-amber-50 p-3 text-xs font-bold text-amber-800">Enroll at least two people to start a group race.</p>
+                  )}
+                  {activeSnakeGame?.status === "finished" && (
+                    <p className="rounded-xl bg-amber-100 p-3 text-center text-sm font-black text-amber-900">
+                      🏆 {activeSnakeGame.winner} reached the Christmas tree!
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={startSnakeRace}
+                    disabled={(gameMode === "group" || gameMode === "couples") && players.length < 2 || gameMode === "solo" && !memberName && !soloPlayerDraft.trim()}
+                    className="w-full rounded-xl bg-red-600 py-2.5 text-xs font-black text-white disabled:opacity-50"
+                  >
+                    {activeSnakeGame?.status === "finished" ? "Race Again" : "Start the Race"}
+                  </button>
+                </div>
+              )}
+
+              {activeSnakeGame?.players?.length > 0 && (
+                <div className="mt-4">
+                  <div className="snake-board grid grid-cols-10 overflow-hidden rounded-xl border-4 border-amber-700 shadow-inner" aria-label="Snakes and ladders game board">
+                    {SNAKE_BOARD_TILES.map((tile) => {
+                      const ladder = SNAKE_LADDERS.ladders[tile];
+                      const snake = SNAKE_LADDERS.snakes[tile];
+                      const playersOnTile = activeSnakeGame.players
+                        .map((name, index) => ({ name, index }))
+                        .filter(({ name }) => activeSnakeGame.positions[name] === tile);
+                      const cellTheme = ladder
+                        ? "bg-amber-100 text-amber-900"
+                        : snake
+                        ? "bg-red-100 text-red-900"
+                        : tile % 2 === 0
+                        ? "bg-green-50 text-green-900"
+                        : "bg-white text-slate-700";
+                      return (
+                        <div
+                          key={tile}
+                          title={ladder ? `Ladder: climb to ${ladder}` : snake ? `Snake: slide to ${snake}` : `Tile ${tile}`}
+                          aria-label={ladder ? `Tile ${tile}, ladder to ${ladder}` : snake ? `Tile ${tile}, snake to ${snake}` : `Tile ${tile}`}
+                          className={`relative flex aspect-square min-w-0 flex-col items-center justify-between border border-green-200/70 p-0.5 text-[8px] font-black ${cellTheme}`}
                         >
-                          {option}
-                        </button>
-                      ))}
+                          <span>{tile}</span>
+                          {(ladder || snake) && <span className="text-[7px]">{ladder ? `🎁↑${ladder}` : `🐍↓${snake}`}</span>}
+                          {tile === 100 && <span aria-hidden="true">🎄</span>}
+                          {playersOnTile.length > 0 && (
+                            <span className="absolute bottom-0.5 flex max-w-full flex-wrap justify-center gap-0.5">
+                              {playersOnTile.slice(0, 4).map(({ name, index }) => (
+                                <span key={name} title={name} className={`flex h-3 w-3 items-center justify-center rounded-full text-[6px] text-white ${SNAKE_TOKEN_COLORS[index % SNAKE_TOKEN_COLORS.length]}`}>
+                                  {name.slice(0, 1).toUpperCase()}
+                                </span>
+                              ))}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-[auto_1fr] items-center gap-3">
+                    <div className={`snake-die flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-amber-300 bg-white text-2xl shadow ${snakeRolling ? "snake-die-rolling" : ""}`} aria-label={`Last dice roll: ${activeSnakeGame.lastRoll ?? "not rolled"}`}>
+                      {activeSnakeGame.lastRoll ?? "🎲"}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-black text-green-900">
+                        {activeSnakeGame.status === "finished"
+                          ? `${activeSnakeGame.winner} wins!`
+                          : `Turn: ${activeSnakeGame.players[activeSnakeGame.turnIndex]}`}
+                      </p>
+                      <p role="status" aria-live="polite" className="mt-1 text-[10px] text-slate-600">{activeSnakeGame.lastEvent}</p>
                     </div>
                   </div>
-                )}
-              </section>
-            )}
+
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    {activeSnakeGame.players.map((name, index) => (
+                      <div key={name} className="flex items-center justify-between rounded-xl bg-white/80 px-2 py-1.5 text-[10px]">
+                        <span className="flex min-w-0 items-center gap-1.5 font-bold">
+                          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${SNAKE_TOKEN_COLORS[index % SNAKE_TOKEN_COLORS.length]}`} />
+                          <span className="truncate">{name}</span>
+                        </span>
+                        <b>{activeSnakeGame.positions[name] || 0}/100</b>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-center text-[9px] font-semibold text-slate-500">🎁 Ladders climb · 🐍 Snakes slide · Roll exactly to land on 100</p>
+                  {activeSnakeGame.status === "playing" ? (
+                    <button
+                      type="button"
+                      onClick={rollSnakeDice}
+                      disabled={snakeRolling}
+                      className="mt-3 w-full rounded-xl bg-green-700 py-3 text-sm font-black text-white disabled:opacity-60"
+                    >
+                      {snakeRolling ? "Rolling..." : "🎲 Roll the Dice"}
+                    </button>
+                  ) : (
+                    <p className="mt-3 rounded-xl bg-green-100 p-3 text-center text-xs font-black text-green-800">
+                      {players.includes(activeSnakeGame.winner) ? "Winner earns 50 room points." : "Join a room as a member to save leaderboard points."}
+                    </p>
+                  )}
+                </div>
+              )}
+            </section>
           </main>
         )}
 
