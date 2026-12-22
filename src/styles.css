@@ -368,6 +368,258 @@ button:not(:disabled):active {
   font-size: clamp(6px, 1.8vw, 8px);
 }
 
+.app-shell {
+  position: relative;
+  min-height: 100vh;
+  color: #173c2b;
+  background:
+    radial-gradient(ellipse at 50% -12%, rgb(226 190 104 / 22%), transparent 36rem),
+    radial-gradient(ellipse at 0% 40%, rgb(21 91 61 / 75%), transparent 42rem),
+    linear-gradient(160deg, #123f30 0%, #0c3025 48%, #081f1a 100%);
+}
+
+.app-shell::before {
+  position: fixed;
+  z-index: 2;
+  top: -3px;
+  left: -3%;
+  width: 106%;
+  height: 28px;
+  background:
+    radial-gradient(ellipse at 50% 0%, transparent 58%, rgb(221 187 107 / 78%) 60% 62%, transparent 64%) 0 0 / 76px 24px repeat-x,
+    radial-gradient(circle, #f8d77e 0 3px, transparent 4px) 18px 17px / 76px 28px repeat-x,
+    radial-gradient(circle, #dc6860 0 3px, transparent 4px) 55px 11px / 76px 28px repeat-x;
+  content: "";
+  pointer-events: none;
+}
+
+.app-shell::after {
+  position: fixed;
+  z-index: 0;
+  right: -9rem;
+  bottom: -11rem;
+  width: 26rem;
+  height: 26rem;
+  border: 1px solid rgb(239 207 139 / 10%);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2.5rem rgb(239 207 139 / 3%), 0 0 0 5rem rgb(239 207 139 / 2%);
+  content: "";
+  pointer-events: none;
+}
+
+.holiday-banner {
+  position: relative;
+  z-index: 1;
+  padding: 2.2rem 1rem 0.1rem;
+  color: #f9e9bd;
+  text-align: center;
+  animation: card-enter 600ms ease-out both;
+}
+
+.holiday-banner-kicker {
+  color: #e8c879;
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.28em;
+}
+
+.holiday-banner p {
+  margin: 0.35rem 0 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(1.05rem, 4vw, 1.3rem);
+  font-style: italic;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  text-shadow: 0 2px 14px rgb(0 0 0 / 30%);
+}
+
+.holiday-banner p span {
+  padding: 0 0.25rem;
+  color: #e8c879;
+  font-size: 0.75em;
+}
+
+.app-content {
+  padding-top: 0.75rem;
+}
+
+.app-content > header {
+  position: relative;
+  min-height: 4.65rem;
+  overflow: hidden;
+  border-color: rgb(232 200 121 / 68%) !important;
+  color: #fff9e9;
+  background:
+    radial-gradient(ellipse at 100% 0%, rgb(219 75 63 / 25%), transparent 48%),
+    linear-gradient(140deg, #164b36, #0d3428 70%, #123e2d) !important;
+  box-shadow: 0 14px 32px rgb(1 15 11 / 35%), inset 0 1px rgb(255 255 255 / 9%) !important;
+}
+
+.app-content > header::after {
+  position: absolute;
+  right: 0.9rem;
+  bottom: 0.35rem;
+  color: rgb(232 200 121 / 78%);
+  content: "✦  MERRY & BRIGHT";
+  font-size: 0.48rem;
+  font-weight: 900;
+  letter-spacing: 0.17em;
+  pointer-events: none;
+}
+
+.app-content > header h1 {
+  color: #fff8e6;
+  font-family: Georgia, "Times New Roman", serif;
+  letter-spacing: 0.015em;
+}
+
+.app-content > header p {
+  color: #e7c879 !important;
+}
+
+.app-content > header > div:first-child > div:first-child {
+  border-color: rgb(226 190 104 / 64%) !important;
+  background: linear-gradient(145deg, #8b2728, #5c1820) !important;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 22%);
+}
+
+.app-content > header > div:first-child > div:first-child svg {
+  color: #ffe4a0 !important;
+}
+
+.app-content > section,
+.app-content > main > section {
+  position: relative;
+  border-color: #e6d6ad !important;
+  border-radius: 1.35rem !important;
+  background:
+    radial-gradient(ellipse at 100% 0%, rgb(232 200 121 / 13%), transparent 35%),
+    linear-gradient(145deg, #fffdf6, #f8f0dc) !important;
+  box-shadow: 0 10px 24px rgb(2 21 15 / 19%), inset 0 1px rgb(255 255 255 / 95%) !important;
+}
+
+.app-content > section::before,
+.app-content > main > section::before {
+  position: absolute;
+  top: 0;
+  left: 22%;
+  width: 56%;
+  height: 2px;
+  border-radius: 50%;
+  background: linear-gradient(90deg, transparent, #d6ae5b, transparent);
+  content: "";
+  opacity: 0.85;
+}
+
+.app-content h2 {
+  color: #153c2c;
+  font-family: Georgia, "Times New Roman", serif;
+  letter-spacing: 0.01em;
+}
+
+.app-content nav button {
+  min-height: 2.8rem;
+  border-color: rgb(228 205 151 / 72%);
+  border-radius: 1rem;
+  color: #f7ebcf;
+  background: rgb(255 255 255 / 9%);
+  box-shadow: inset 0 1px rgb(255 255 255 / 9%);
+  backdrop-filter: blur(8px);
+}
+
+.app-content nav button.border-red-600 {
+  border-color: #e5bf68 !important;
+  color: #173b2b !important;
+  background: linear-gradient(140deg, #f7e7b9, #e8ca80) !important;
+  box-shadow: 0 5px 16px rgb(0 0 0 / 20%), inset 0 1px rgb(255 255 255 / 70%);
+}
+
+.app-content input,
+.app-content select {
+  border-color: #d9c99f !important;
+  border-radius: 0.85rem !important;
+  color: #173b2b;
+  background-color: #fffdf7;
+}
+
+.app-content input::placeholder {
+  color: #9a8f76;
+}
+
+.app-content input:focus,
+.app-content select:focus {
+  border-color: #a88135 !important;
+  outline: 2px solid rgb(214 174 91 / 22%);
+  outline-offset: 1px;
+}
+
+.app-content button.bg-green-600 {
+  background: linear-gradient(140deg, #23844d, #12623c) !important;
+  box-shadow: 0 4px 11px rgb(18 98 60 / 20%);
+}
+
+.app-content button.bg-red-600 {
+  background: linear-gradient(140deg, #bd3b36, #8d2428) !important;
+  box-shadow: 0 4px 11px rgb(141 36 40 / 20%);
+}
+
+.app-content button.bg-slate-900 {
+  background: linear-gradient(140deg, #174b37, #0d3025) !important;
+  box-shadow: 0 4px 11px rgb(13 48 37 / 22%);
+}
+
+.app-content button:disabled {
+  filter: saturate(0.65);
+}
+
+.app-content .bg-slate-50 {
+  background-color: #f5efdf !important;
+}
+
+.app-content .bg-sky-50 {
+  background:
+    radial-gradient(ellipse at 100% 0%, rgb(232 200 121 / 18%), transparent 45%),
+    linear-gradient(145deg, #f2f7ee, #e6f0e5) !important;
+}
+
+.app-content .text-slate-500,
+.app-content .text-slate-600 {
+  color: #746f60 !important;
+}
+
+.snow-layer span {
+  background: #fff8e7;
+  box-shadow: 0 0 8px rgb(255 248 231 / 70%);
+  opacity: 0.72;
+}
+
+.snow-layer span:nth-child(4n) {
+  background: #f3d37e;
+  box-shadow: 0 0 10px rgb(243 211 126 / 75%);
+}
+
+.toast-pop {
+  border: 1px solid rgb(232 200 121 / 60%);
+  color: #fff8e6;
+  background: linear-gradient(140deg, #174b37, #0b2b22);
+  box-shadow: 0 12px 30px rgb(0 0 0 / 35%);
+}
+
+.holiday-wheel {
+  box-shadow: 0 0 0 3px #f0dfb5, 0 12px 26px rgb(31 55 37 / 28%);
+}
+
+.wheel-pointer {
+  border-top-color: #e5bf68;
+  filter: drop-shadow(0 2px 4px rgb(36 28 11 / 48%));
+}
+
+.countdown-tile {
+  border-color: rgb(232 200 121 / 65%) !important;
+  color: #fff3d3;
+  background: linear-gradient(150deg, #1a553b, #0d3327) !important;
+}
+
 @keyframes card-enter {
   from {
     opacity: 0;
@@ -447,5 +699,16 @@ button:not(:disabled):active {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+
+  @media (max-width: 380px) {
+    .holiday-banner {
+      padding-top: 1.9rem;
+    }
+
+    .app-content > header::after {
+      right: 0.7rem;
+      font-size: 0.42rem;
+    }
   }
 }

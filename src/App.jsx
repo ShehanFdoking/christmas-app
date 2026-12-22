@@ -86,7 +86,9 @@ function loadData() {
     return {
       ...EMPTY_DATA,
       ...saved,
-      participants: Array.isArray(saved.participants) ? saved.participants : [],
+      participants: Array.isArray(saved.participants)
+        ? saved.participants.filter((name) => typeof name === "string" && name.trim())
+        : [],
       scores: saved.scores && typeof saved.scores === "object" ? saved.scores : {},
       notes: Array.isArray(saved.notes) ? saved.notes : [],
       memories: Array.isArray(saved.memories) ? saved.memories : [],
@@ -246,7 +248,10 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  const players = useMemo(() => Array.from(new Set(data.participants.filter((name) => name.trim()))), [data.participants]);
+  const players = useMemo(
+    () => Array.from(new Set(data.participants.filter((name) => typeof name === "string" && name.trim()))),
+    [data.participants]
+  );
   const trees = data.treeProgress || {};
   const winner = data.treeWinner || "";
   const activePlayer = players[data.treeTurn % Math.max(players.length, 1)] || "";
@@ -874,6 +879,10 @@ export default function App() {
           ))}
         </div>
       )}
+      <div className="holiday-banner" aria-label="Holiday gathering">
+        <span className="holiday-banner-kicker">A LITTLE HOLIDAY MAGIC</span>
+        <p><span aria-hidden="true">✦</span> Gather round, let the fun begin <span aria-hidden="true">✦</span></p>
+      </div>
       <div className="app-content mx-auto max-w-md space-y-3 px-4 pb-12 pt-4">
         <header className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm">
           <div className="flex items-center gap-2.5">
@@ -997,7 +1006,7 @@ export default function App() {
                 </div>
               ) : (
                 <div className="mt-3 rounded-2xl bg-sky-50 p-3 text-center">
-                  <p className="text-xs text-slate-500">{activePlayer ? `Current turn: ${activePlayer}` : "Set a nickname or add a participant"}</p>
+                  <p className="text-xs text-slate-500">{activePlayer ? `Current turn: ${activePlayer}` : "Join a room to start the tree race"}</p>
                   <div className="mt-3 grid grid-cols-[1fr_1.15fr] items-center gap-3">
                     <div className="wheel-wrap mx-auto">
                       <span className="wheel-pointer" aria-hidden="true" />
