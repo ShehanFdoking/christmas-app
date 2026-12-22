@@ -82,24 +82,28 @@ create policy "Users can update their own membership"
 
 do $$
 begin
-  if not exists (
-    select 1
-    from pg_publication_tables
-    where pubname = 'supabase_realtime'
-      and schemaname = 'public'
-      and tablename = 'rooms'
-  ) then
-    alter publication supabase_realtime add table public.rooms;
-  end if;
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    if not exists (
+      select 1
+      from pg_publication_tables
+      where pubname = 'supabase_realtime'
+        and schemaname = 'public'
+        and tablename = 'rooms'
+    ) then
+      alter publication supabase_realtime add table public.rooms;
+    end if;
 
-  if not exists (
-    select 1
-    from pg_publication_tables
-    where pubname = 'supabase_realtime'
-      and schemaname = 'public'
-      and tablename = 'room_members'
-  ) then
-    alter publication supabase_realtime add table public.room_members;
+    if not exists (
+      select 1
+      from pg_publication_tables
+      where pubname = 'supabase_realtime'
+        and schemaname = 'public'
+        and tablename = 'room_members'
+    ) then
+      alter publication supabase_realtime add table public.room_members;
+    end if;
   end if;
 end
 $$;
+
+notify pgrst, 'reload schema';

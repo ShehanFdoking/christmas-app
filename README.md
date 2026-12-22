@@ -12,6 +12,8 @@ The roster, scoreboard, planning data, and tree race synchronize across devices.
 4. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` from the Supabase project API settings.
 5. Start with `npm run dev`.
 
+If the app reports that `public.rooms` is missing from the schema cache, run the full SQL file in the SQL Editor for the same project referenced by `VITE_SUPABASE_URL`, wait for the query to finish successfully, and retry. The script refreshes PostgREST's schema cache after creating the tables.
+
 The browser anon key is intended to be public. Never put a Supabase service-role key in a `VITE_` variable or commit credentials.
 
 ## Vercel
