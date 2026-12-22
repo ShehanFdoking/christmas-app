@@ -12,6 +12,8 @@ import {
   Shield,
   Snowflake,
   Sparkles,
+  Volume2,
+  VolumeX,
   Trophy,
   Users,
 } from "lucide-react";
@@ -19,6 +21,7 @@ import { supabase, supabaseConfigured } from "./supabase";
 
 const STORAGE_KEY = "holiday_room_2026_v5";
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const SANTA_BOT_NAME = "Santa Bot";
 const SNAKE_LADDERS = {
   ladders: { 3: 18, 8: 26, 20: 38, 35: 54, 50: 67, 63: 81, 70: 90 },
   snakes: { 16: 6, 47: 29, 56: 36, 62: 19, 88: 68, 95: 75, 99: 78 },
@@ -31,6 +34,49 @@ const SNAKE_BOARD_TILES = Array.from({ length: 10 }, (_, row) => {
 }).flat();
 const SNAKE_TOKEN_COLORS = ["bg-red-600", "bg-sky-600", "bg-amber-500", "bg-violet-600", "bg-green-700", "bg-pink-600"];
 
+function getSnakeTilePoint(tile) {
+  const rowFromBottom = Math.floor((tile - 1) / 10);
+  const row = 9 - rowFromBottom;
+  const offset = (tile - 1) % 10;
+  const column = row % 2 === 0 ? offset : 9 - offset;
+  return { x: (column + 0.5) * 10, y: (row + 0.5) * 10 };
+}
+
+function rollSnakePlayer(game, player) {
+  const roll = Math.floor(Math.random() * 6) + 1;
+  const previousPosition = game.positions[player] || 0;
+  const landingTile = previousPosition + roll;
+  let position = previousPosition;
+  let event = `${player} rolled ${roll}.`;
+
+  if (landingTile <= 100) {
+    position = landingTile;
+    if (SNAKE_LADDERS.ladders[landingTile]) {
+      position = SNAKE_LADDERS.ladders[landingTile];
+      event += ` 🎁 Climbed a ladder to ${position}!`;
+    } else if (SNAKE_LADDERS.snakes[landingTile]) {
+      position = SNAKE_LADDERS.snakes[landingTile];
+      event += ` 🐍 Slid down to ${position}.`;
+    }
+  } else {
+    event += " You need an exact roll to reach 100.";
+  }
+
+  const won = position === 100;
+  return {
+    game: {
+      ...game,
+      positions: { ...game.positions, [player]: position },
+      lastRoll: roll,
+      lastEvent: event,
+      status: won ? "finished" : "playing",
+      winner: won ? player : "",
+    },
+    won,
+    event,
+  };
+}
+
 const DEFAULT_GRINCH_RULES = {
   grinchSurvive: 40,
   grinchSteal: 20,
@@ -38,6 +84,12 @@ const DEFAULT_GRINCH_RULES = {
   correctVote: 25,
   memberWinBonus: 15,
   wrongVotePenalty: 0,
+};
+
+const GAME_VOICE_GUIDES = {
+  tree: "Spin the gift wheel and fill all six numbered ornaments on your Christmas tree. No gift means your turn passes. The first player to fill every ornament wins.",
+  grinch: "One Grinch secretly steals a gift. Santa chooses someone to save, then everyone votes privately. Catch the Grinch to win. Your role and vote stay private on your phone.",
+  snakes: "Race to tile one hundred. Roll the dice on your turn, climb ladders, slide down snakes, and reach the Christmas tree first. In solo mode, you race against Santa Bot.",
 };
 
 const EMPTY_DATA = {
@@ -62,7 +114,22 @@ function normalizeSnakeGames(snakeGames) {
   if (!snakeGames || typeof snakeGames !== "object" || Array.isArray(snakeGames)) {
     return { ...EMPTY_DATA.snakeGames };
   }
-  return { ...EMPTY_DATA.snakeGames, ...snakeGames };
+  const games = { ...EMPTY_DATA.snakeGames, ...snakeGames };
+  if (
+    games.solo?.status === "playing"
+    && Array.isArray(games.solo.players)
+    && games.solo.players.length === 1
+  ) {
+    const human = games.solo.players[0];
+    if (typeof human !== "string" || !human.trim()) return games;
+    games.solo = {
+      ...games.solo,
+      players: [human, SANTA_BOT_NAME],
+      positions: { ...(games.solo.positions || {}), [SANTA_BOT_NAME]: 0 },
+      turnIndex: 0,
+    };
+  }
+  return games;
 }
 
 function loadData() {
@@ -101,6 +168,23 @@ function whatsapp(text) {
   window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
 }
 
+function GameVoiceButton({ active, label, onClick }) {
+  const Icon = active ? VolumeX : Volume2;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`${active ? "Mute" : "Play"} ${label} voice guide`}
+      aria-pressed={active}
+      title={`${active ? "Mute" : "Play"} voice guide`}
+      className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[10px] font-bold text-slate-600"
+    >
+      <Icon className="h-3.5 w-3.5" />
+      {active ? "Mute" : "Play"}
+    </button>
+  );
+}
+
 export default function App() {
   const [data, setData] = useState(() => (
     new URLSearchParams(window.location.search).has("room") ? EMPTY_DATA : loadData()
@@ -121,30 +205,29 @@ export default function App() {
   const [spinning, setSpinning] = useState(false);
   const [wheelAngle, setWheelAngle] = useState(0);
 
-  const [grinchPhase, setGrinchPhase] = useState("setup");
-  const [grinchRoles, setGrinchRoles] = useState({});
-  const [grinchAlive, setGrinchAlive] = useState({});
+  const [grinchGame, setGrinchGame] = useState(null);
+  const [grinchMyUserId, setGrinchMyUserId] = useState("");
+  const [grinchMyRole, setGrinchMyRole] = useState("");
+  const [grinchRoleSeen, setGrinchRoleSeen] = useState(false);
+  const [grinchVoteSubmitted, setGrinchVoteSubmitted] = useState(false);
+  const [grinchError, setGrinchError] = useState("");
+  const [grinchBusy, setGrinchBusy] = useState(false);
   const [grinchVote, setGrinchVote] = useState("");
-  const [grinchRevealIndex, setGrinchRevealIndex] = useState(0);
-  const [grinchSecretOpen, setGrinchSecretOpen] = useState(false);
   const [roomCode, setRoomCode] = useState(
     () => new URLSearchParams(window.location.search).get("room")?.toUpperCase() || ""
   );
   const [grinchRules, setGrinchRules] = useState(DEFAULT_GRINCH_RULES);
   const [showRules, setShowRules] = useState(false);
-  const [grinchRound, setGrinchRound] = useState(1);
   const [grinchStealTarget, setGrinchStealTarget] = useState("");
   const [grinchSaveTarget, setGrinchSaveTarget] = useState("");
-  const [grinchBallots, setGrinchBallots] = useState({});
-  const [grinchVoteIndex, setGrinchVoteIndex] = useState(0);
-  const [grinchVoteSecretOpen, setGrinchVoteSecretOpen] = useState(false);
-  const [grinchRoundSummary, setGrinchRoundSummary] = useState(null);
-  const [grinchPointTable, setGrinchPointTable] = useState({});
 
   const [soloPlayerDraft, setSoloPlayerDraft] = useState("");
   const [couplePlayerA, setCouplePlayerA] = useState("");
   const [couplePlayerB, setCouplePlayerB] = useState("");
   const [snakeRolling, setSnakeRolling] = useState(false);
+  const [voiceGuideActive, setVoiceGuideActive] = useState("");
+  const voiceGuideTokenRef = useRef(0);
+  const snakeBotTimerRef = useRef(null);
 
   const [pollQuestionDraft, setPollQuestionDraft] = useState("");
   const [pollOptionDraft, setPollOptionDraft] = useState("");
@@ -155,9 +238,37 @@ export default function App() {
   const [storyShareBusy, setStoryShareBusy] = useState(false);
   const [storyShareMessage, setStoryShareMessage] = useState("");
 
+  const refreshGrinchState = async (code) => {
+    const [{ data: game, error: gameError }, { data: secret, error: secretError }] = await Promise.all([
+      supabase.from("grinch_games").select("state").eq("room_id", code).maybeSingle(),
+      supabase.from("grinch_player_secrets").select("user_id, role, role_seen, vote_target").eq("room_id", code).maybeSingle(),
+    ]);
+    if (gameError) throw gameError;
+    if (secretError) throw secretError;
+    setGrinchGame(game?.state || null);
+    if (game?.state?.rules) setGrinchRules({ ...DEFAULT_GRINCH_RULES, ...game.state.rules });
+    setGrinchMyUserId(secret?.user_id || "");
+    setGrinchMyRole(secret?.role || "");
+    setGrinchRoleSeen(Boolean(secret?.role_seen));
+    setGrinchVoteSubmitted(Boolean(secret?.vote_target));
+  };
+
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   }, [data]);
+
+  useEffect(() => () => {
+    window.speechSynthesis?.cancel();
+    window.clearTimeout(snakeBotTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    const guideIsVisible = tab === "play" && (voiceGuideActive === "snakes" || gameMode === "group");
+    if (!voiceGuideActive || guideIsVisible) return;
+    voiceGuideTokenRef.current += 1;
+    window.speechSynthesis?.cancel();
+    setVoiceGuideActive("");
+  }, [gameMode, tab, voiceGuideActive]);
 
   useEffect(() => {
     if (!supabase || !joinedRoom || !roomCode) return undefined;
@@ -217,6 +328,41 @@ export default function App() {
   }, [joinedRoom, roomCode]);
 
   useEffect(() => {
+    if (!supabase || !joinedRoom || !roomCode) return undefined;
+    let active = true;
+    const refresh = async () => {
+      try {
+        await refreshGrinchState(roomCode);
+        if (active) setGrinchError("");
+      } catch (error) {
+        if (active) {
+          setGrinchError(
+            `Private Grinch play is not set up. Run supabase/grinch_private_roles.sql in this project's Supabase SQL Editor. (${error.message})`
+          );
+        }
+      }
+    };
+    void refresh();
+    const channel = supabase
+      .channel(`holiday-grinch-${roomCode}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "grinch_games", filter: `room_id=eq.${roomCode}` },
+        () => void refresh()
+      )
+      .subscribe((status, error) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          setGrinchError(`Grinch realtime connection failed${error?.message ? `: ${error.message}` : "."}`);
+        }
+      });
+
+    return () => {
+      active = false;
+      supabase.removeChannel(channel);
+    };
+  }, [joinedRoom, roomCode]);
+
+  useEffect(() => {
     if (!supabase || !joinedRoom || !roomLoaded || !roomCode) return;
     const shared = { name: data.roomName, data: sharedRoomData(data) };
     const snapshot = JSON.stringify(shared);
@@ -244,15 +390,29 @@ export default function App() {
     () => Array.from(new Set(data.participants.filter((name) => typeof name === "string" && name.trim()))),
     [data.participants]
   );
+  const grinchPhase = grinchGame?.phase || "setup";
+  const grinchPlayers = Array.isArray(grinchGame?.players) ? grinchGame.players : [];
+  const grinchMyPlayer = grinchPlayers.find((player) => player.userId === grinchMyUserId);
+  const livingGrinchPlayers = grinchPlayers.filter((player) => player.alive);
   const trees = data.treeProgress || {};
   const winner = data.treeWinner || "";
   const activePlayer = players[data.treeTurn % Math.max(players.length, 1)] || "";
+  const canSpinTree = Boolean(activePlayer && memberName === activePlayer);
   const leaderboard = useMemo(
     () => players.map((name) => ({ name, score: data.scores[name] || 0 })).sort((a, b) => b.score - a.score),
     [players, data.scores]
   );
   const snakeGames = normalizeSnakeGames(data.snakeGames);
   const activeSnakeGame = snakeGames[gameMode];
+  const activeSnakePlayer = activeSnakeGame?.players?.[activeSnakeGame.turnIndex] || "";
+  const snakeControllerName = gameMode === "solo" && !joinedRoom
+    ? memberName || soloPlayerDraft.trim() || activeSnakeGame?.players?.[0]
+    : memberName;
+  const canRollSnake = Boolean(
+    activeSnakeGame?.status === "playing"
+    && activeSnakePlayer !== SANTA_BOT_NAME
+    && snakeControllerName === activeSnakePlayer
+  );
   const selectedCouplePlayerA = players.includes(couplePlayerA) ? couplePlayerA : players[0] || "";
   const selectedCouplePlayerB = players.includes(couplePlayerB) && couplePlayerB !== selectedCouplePlayerA
     ? couplePlayerB
@@ -261,6 +421,34 @@ export default function App() {
   const notify = (message) => {
     setToast(message);
     window.setTimeout(() => setToast(""), 2600);
+  };
+
+  const toggleVoiceGuide = (game, text) => {
+    if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
+      notify("Voice guides are not supported in this browser.");
+      return;
+    }
+
+    if (voiceGuideActive === game) {
+      voiceGuideTokenRef.current += 1;
+      window.speechSynthesis.cancel();
+      setVoiceGuideActive("");
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const token = voiceGuideTokenRef.current + 1;
+    voiceGuideTokenRef.current = token;
+    setVoiceGuideActive(game);
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 0.94;
+    utterance.onend = () => {
+      if (voiceGuideTokenRef.current === token) setVoiceGuideActive("");
+    };
+    utterance.onerror = () => {
+      if (voiceGuideTokenRef.current === token) setVoiceGuideActive("");
+    };
+    window.speechSynthesis.speak(utterance);
   };
 
   const ensureSupabaseUser = async () => {
@@ -442,6 +630,10 @@ export default function App() {
 
   const spin = () => {
     if (spinning || winner || !activePlayer) return;
+    if (memberName !== activePlayer) {
+      notify(`It's ${activePlayer}'s turn. Only they can spin.`);
+      return;
+    }
     const slices = [1, 2, null, 3, 4, 5, null, 6];
     const sliceIndex = Math.floor(Math.random() * slices.length);
     const outcome = slices[sliceIndex];
@@ -483,157 +675,58 @@ export default function App() {
     setWheelAngle(0);
   };
 
-  const startGrinch = () => {
-    if (players.length < 4) {
-      notify("Add at least 4 players.");
+  const startGrinch = async () => {
+    if (!joinedRoom || !roomCode || !supabase) {
+      setGrinchError("Join a shared room before starting a private Grinch game.");
       return;
     }
-    const shuffled = [...players].sort(() => Math.random() - 0.5);
-    const roles = Object.fromEntries(shuffled.map((name, index) => [name, index === 0 ? "Grinch" : index === 1 ? "Santa" : "Elf"]));
-    setGrinchRoles(roles);
-    setGrinchAlive(Object.fromEntries(shuffled.map((name) => [name, true])));
-    setGrinchVote("");
-    setGrinchRevealIndex(0);
-    setGrinchSecretOpen(false);
-    setGrinchStealTarget("");
-    setGrinchSaveTarget("");
-    setGrinchBallots({});
-    setGrinchVoteIndex(0);
-    setGrinchVoteSecretOpen(false);
-    setGrinchRoundSummary(null);
-    setGrinchPointTable(Object.fromEntries(shuffled.map((name) => [name, 0])));
-    setGrinchPhase("reveal");
-  };
-
-  const confirmGrinchBallot = () => {
-    const alive = players.filter((name) => grinchAlive[name] !== false);
-    const voter = alive[grinchVoteIndex];
-    if (!voter || !grinchVote) return;
-    const nextBallots = { ...grinchBallots, [voter]: grinchVote };
-    setGrinchBallots(nextBallots);
-    setGrinchVote("");
-    setGrinchVoteSecretOpen(false);
-    if (grinchVoteIndex + 1 >= alive.length) {
-      resolveGrinchVoteWithBallots(nextBallots);
-    } else {
-      setGrinchVoteIndex((index) => index + 1);
+    if (players.length < 4) {
+      setGrinchError("Add at least 4 enrolled players before starting.");
+      return;
+    }
+    setGrinchBusy(true);
+    setGrinchError("");
+    try {
+      const { data: state, error } = await supabase.rpc("start_grinch_game", {
+        target_room: roomCode,
+        game_rules: grinchRules,
+      });
+      if (error) throw error;
+      setGrinchGame(state);
+      setGrinchMyRole("");
+      setGrinchRoleSeen(false);
+      setGrinchVoteSubmitted(false);
+      setGrinchStealTarget("");
+      setGrinchSaveTarget("");
+      setGrinchVote("");
+      await refreshGrinchState(roomCode);
+    } catch (error) {
+      setGrinchError(`Could not start the Grinch game: ${error.message}`);
+    } finally {
+      setGrinchBusy(false);
     }
   };
 
-  const resolveGrinchVoteWithBallots = (ballots) => {
-    const grinchName = Object.keys(grinchRoles).find((name) => grinchRoles[name] === "Grinch");
-    const tally = {};
-    Object.values(ballots).forEach((name) => {
-      tally[name] = (tally[name] || 0) + 1;
-    });
-    const maxVotes = Math.max(0, ...Object.values(tally));
-    const suspects = Object.keys(tally).filter((name) => tally[name] === maxVotes);
-    const caughtGrinch = suspects.length === 1 && suspects[0] === grinchName;
-    const wrongVoteTarget = !caughtGrinch && suspects.length === 1 ? suspects[0] : "";
-    const giftSaved = Boolean(grinchSaveTarget && grinchSaveTarget === grinchStealTarget);
-    const nextAlive = { ...grinchAlive };
-    const points = { ...grinchPointTable };
-    const aliveBefore = players.filter((name) => grinchAlive[name] !== false);
-
-    if (caughtGrinch) {
-      nextAlive[grinchName] = false;
-      aliveBefore.forEach((name) => {
-        if (name === grinchName) return;
-        points[name] = (points[name] || 0) + grinchRules.memberWinBonus;
-        if (ballots[name] === grinchName) {
-          points[name] = (points[name] || 0) + grinchRules.correctVote;
-        }
-      });
-    } else {
-      points[grinchName] = (points[grinchName] || 0) + grinchRules.grinchSurvive;
-      if (grinchStealTarget && !giftSaved) {
-        points[grinchName] = (points[grinchName] || 0) + grinchRules.grinchSteal;
-        nextAlive[grinchStealTarget] = false;
+  const runGrinchAction = async (functionName, targetUser) => {
+    if (!supabase || !roomCode) return;
+    setGrinchBusy(true);
+    setGrinchError("");
+    try {
+      const args = { target_room: roomCode };
+      if (targetUser) args.target_user = targetUser;
+      const { data: state, error } = await supabase.rpc(functionName, args);
+      if (error) throw error;
+      setGrinchGame(state);
+      if (functionName === "acknowledge_grinch_role") setGrinchRoleSeen(true);
+      if (functionName === "submit_grinch_vote") {
+        setGrinchVoteSubmitted(true);
+        setGrinchVote("");
       }
-      if (wrongVoteTarget) nextAlive[wrongVoteTarget] = false;
-      aliveBefore.forEach((name) => {
-        if (name === grinchName || name === wrongVoteTarget) return;
-        if (grinchRules.wrongVotePenalty && ballots[name] !== grinchName) {
-          points[name] = (points[name] || 0) + grinchRules.wrongVotePenalty;
-        }
-      });
+    } catch (error) {
+      setGrinchError(`Could not complete that Grinch action: ${error.message}`);
+    } finally {
+      setGrinchBusy(false);
     }
-
-    const santaName = Object.keys(grinchRoles).find((name) => grinchRoles[name] === "Santa");
-    if (giftSaved && santaName) {
-      points[santaName] = (points[santaName] || 0) + grinchRules.santaSave;
-    }
-
-    setGrinchAlive(nextAlive);
-    setGrinchPointTable(points);
-    setGrinchRoundSummary({
-      caughtGrinch,
-      wrongVoteTarget,
-      stolenTarget: grinchStealTarget,
-      saved: giftSaved,
-      tally,
-      suspects,
-    });
-    setGrinchPhase("result");
-  };
-
-  const resolveGrinchVote = () => {
-    if (Object.keys(grinchBallots).length !== players.filter((name) => grinchAlive[name] !== false).length) return;
-    const grinchName = Object.keys(grinchRoles).find((name) => grinchRoles[name] === "Grinch");
-    const tally = {};
-    Object.values(grinchBallots).forEach((name) => {
-      tally[name] = (tally[name] || 0) + 1;
-    });
-    const maxVotes = Math.max(0, ...Object.values(tally));
-    const suspects = Object.keys(tally).filter((name) => tally[name] === maxVotes);
-    const caughtGrinch = suspects.length === 1 && suspects[0] === grinchName;
-    const wrongVoteTarget = !caughtGrinch && suspects.length === 1 ? suspects[0] : "";
-    const giftSaved = grinchSaveTarget === grinchStealTarget && grinchSaveTarget;
-
-    const nextAlive = { ...grinchAlive };
-    const points = { ...grinchPointTable };
-    const aliveBefore = players.filter((name) => grinchAlive[name] !== false);
-
-    if (caughtGrinch) {
-      nextAlive[grinchName] = false;
-      aliveBefore.forEach((name) => {
-        if (name === grinchName) return;
-        points[name] = (points[name] || 0) + grinchRules.memberWinBonus;
-        if (grinchBallots[name] === grinchName) {
-          points[name] = (points[name] || 0) + grinchRules.correctVote;
-        }
-      });
-    } else {
-      points[grinchName] = (points[grinchName] || 0) + grinchRules.grinchSurvive;
-      if (grinchStealTarget && !giftSaved) {
-        points[grinchName] = (points[grinchName] || 0) + grinchRules.grinchSteal;
-        nextAlive[grinchStealTarget] = false;
-      }
-      if (wrongVoteTarget) nextAlive[wrongVoteTarget] = false;
-      aliveBefore.forEach((name) => {
-        if (name === grinchName || name === wrongVoteTarget) return;
-        if (grinchRules.wrongVotePenalty && grinchBallots[name] !== grinchName) {
-          points[name] = (points[name] || 0) + grinchRules.wrongVotePenalty;
-        }
-      });
-    }
-
-    const santaName = Object.keys(grinchRoles).find((name) => grinchRoles[name] === "Santa");
-    if (giftSaved && santaName) {
-      points[santaName] = (points[santaName] || 0) + grinchRules.santaSave;
-    }
-
-    setGrinchAlive(nextAlive);
-    setGrinchPointTable(points);
-    setGrinchRoundSummary({
-      caughtGrinch,
-      wrongVoteTarget,
-      stolenTarget: grinchStealTarget,
-      saved: Boolean(giftSaved),
-      tally,
-      suspects,
-    });
-    setGrinchPhase("result");
   };
 
   const startSnakeRace = () => {
@@ -644,7 +737,11 @@ export default function App() {
         notify("Enter your name to start a solo race.");
         return;
       }
-      gamePlayers = [soloName];
+      if (joinedRoom && memberName !== soloName) {
+        notify("Use your enrolled room name to play Solo.");
+        return;
+      }
+      gamePlayers = [soloName, SANTA_BOT_NAME];
     } else if (gameMode === "couples") {
       if (!selectedCouplePlayerA || !selectedCouplePlayerB) {
         notify("Enroll two different players to start a couples race.");
@@ -672,53 +769,87 @@ export default function App() {
     }));
   };
 
+  const saveSnakeGame = (game, mode = gameMode) => {
+    setData((prev) => ({
+      ...prev,
+      scores: game.status === "finished" && game.winner !== SANTA_BOT_NAME && players.includes(game.winner)
+        ? { ...prev.scores, [game.winner]: (prev.scores[game.winner] || 0) + 50 }
+        : prev.scores,
+      snakeGames: { ...normalizeSnakeGames(prev.snakeGames), [mode]: game },
+    }));
+  };
+
+  const finishSantaBotTurn = (pendingGame) => {
+    const botTurn = rollSnakePlayer(pendingGame, SANTA_BOT_NAME);
+    const botGame = {
+      ...botTurn.game,
+      turnIndex: 0,
+      botPending: false,
+      lastEvent: `${pendingGame.lastEvent.replace(" Santa Bot is thinking...", "")} ${botTurn.event}`,
+    };
+    saveSnakeGame(botGame, "solo");
+    setSnakeRolling(true);
+    window.setTimeout(() => setSnakeRolling(false), 650);
+    if (botTurn.won) notify("Santa Bot reached the tree first. Try again!");
+  };
+
+  useEffect(() => {
+    if (
+      gameMode !== "solo"
+      || activeSnakeGame?.status !== "playing"
+      || !activeSnakeGame.botPending
+      || snakeControllerName !== activeSnakeGame.players[0]
+      || snakeBotTimerRef.current !== null
+    ) return undefined;
+
+    const pendingGame = activeSnakeGame;
+    snakeBotTimerRef.current = window.setTimeout(() => {
+      snakeBotTimerRef.current = null;
+      finishSantaBotTurn(pendingGame);
+    }, 1200);
+    return () => {
+      window.clearTimeout(snakeBotTimerRef.current);
+      snakeBotTimerRef.current = null;
+    };
+  }, [activeSnakeGame, gameMode, snakeControllerName]);
+
   const rollSnakeDice = () => {
     if (!activeSnakeGame || activeSnakeGame.status !== "playing" || snakeRolling) return;
     const currentPlayer = activeSnakeGame.players[activeSnakeGame.turnIndex];
-    const roll = Math.floor(Math.random() * 6) + 1;
-    const previousPosition = activeSnakeGame.positions[currentPlayer] || 0;
-    const landingTile = previousPosition + roll;
-    let position = previousPosition;
-    let event = `${currentPlayer} rolled ${roll}.`;
-
-    if (landingTile <= 100) {
-      position = landingTile;
-      if (SNAKE_LADDERS.ladders[landingTile]) {
-        position = SNAKE_LADDERS.ladders[landingTile];
-        event += ` 🎁 Climbed a ladder to ${position}!`;
-      } else if (SNAKE_LADDERS.snakes[landingTile]) {
-        position = SNAKE_LADDERS.snakes[landingTile];
-        event += ` 🐍 Slid down to ${position}.`;
-      }
-    } else {
-      event += " You need an exact roll to reach 100.";
+    if (!canRollSnake) {
+      notify(`It's ${currentPlayer}'s turn. Roll from that player's enrolled phone.`);
+      return;
     }
 
-    const won = position === 100;
-    const updatedGame = {
-      ...activeSnakeGame,
-      positions: { ...activeSnakeGame.positions, [currentPlayer]: position },
-      turnIndex: won ? activeSnakeGame.turnIndex : (activeSnakeGame.turnIndex + 1) % activeSnakeGame.players.length,
-      lastRoll: roll,
-      lastEvent: event,
-      status: won ? "finished" : "playing",
-      winner: won ? currentPlayer : "",
-    };
-    setData((prev) => {
-      const scores = { ...prev.scores };
-      if (won && players.includes(currentPlayer)) scores[currentPlayer] = (scores[currentPlayer] || 0) + 50;
-      return {
-        ...prev,
-        scores,
-        snakeGames: { ...normalizeSnakeGames(prev.snakeGames), [gameMode]: updatedGame },
+    const playerTurn = rollSnakePlayer(activeSnakeGame, currentPlayer);
+    let updatedGame = playerTurn.game;
+
+    if (gameMode === "solo" && !playerTurn.won) {
+      const botPendingGame = {
+        ...playerTurn.game,
+        turnIndex: 1,
+        botPending: true,
+        lastEvent: `${playerTurn.event} Santa Bot is thinking...`,
       };
-    });
+      saveSnakeGame(botPendingGame, "solo");
+      setSnakeRolling(true);
+      window.setTimeout(() => setSnakeRolling(false), 650);
+      return;
+    }
+
+    if (!playerTurn.won) {
+      updatedGame = {
+        ...updatedGame,
+        turnIndex: (activeSnakeGame.turnIndex + 1) % activeSnakeGame.players.length,
+      };
+    }
+    saveSnakeGame(updatedGame);
     setSnakeRolling(true);
     window.setTimeout(() => setSnakeRolling(false), 650);
-    if (won) {
-      notify(players.includes(currentPlayer)
-        ? `${currentPlayer} wins the race and earns 50 points!`
-        : `${currentPlayer} wins the race! Join a room to save leaderboard points.`);
+    if (playerTurn.won) {
+      notify(players.includes(updatedGame.winner)
+        ? `${updatedGame.winner} wins the race and earns 50 points!`
+        : `${updatedGame.winner} wins the race! Join a room to save leaderboard points.`);
     }
   };
 
@@ -1097,7 +1228,14 @@ export default function App() {
             <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-black"><Gift className="h-4 w-4 text-red-600" /> Spin-to-Fill Tree</h2>
-                <button onClick={resetRace} className="text-slate-500"><RotateCcw className="h-4 w-4" /></button>
+                <div className="flex items-center gap-2">
+                  <GameVoiceButton
+                    active={voiceGuideActive === "tree"}
+                    label="tree game"
+                    onClick={() => toggleVoiceGuide("tree", GAME_VOICE_GUIDES.tree)}
+                  />
+                  <button onClick={resetRace} aria-label="Reset tree race" className="text-slate-500"><RotateCcw className="h-4 w-4" /></button>
+                </div>
               </div>
               {winner ? (
                 <div className="mt-3 rounded-2xl bg-amber-50 p-4 text-center">
@@ -1106,7 +1244,13 @@ export default function App() {
                 </div>
               ) : (
                 <div className="mt-3 rounded-2xl bg-sky-50 p-3 text-center">
-                  <p className="text-xs text-slate-500">{activePlayer ? `Current turn: ${activePlayer}` : "Join a room to start the tree race"}</p>
+                  <p className="text-xs text-slate-500">
+                    {activePlayer
+                      ? memberName === activePlayer
+                        ? `Your turn, ${activePlayer}`
+                        : `${activePlayer} is up; only they can spin`
+                      : "Join a room to start the tree race"}
+                  </p>
                   <div className="mt-3 grid grid-cols-[1fr_1.15fr] items-center gap-3">
                     <div className="wheel-wrap mx-auto">
                       <span className="wheel-pointer" aria-hidden="true" />
@@ -1158,8 +1302,8 @@ export default function App() {
                       <path d="M100 0 L106 14 L121 15 L110 25 L113 40 L100 32 L87 40 L90 25 L79 15 L94 14 Z" fill="#facc15" stroke="#eab308" />
                     </svg>
                   </div>
-                  <button onClick={spin} disabled={spinning || !activePlayer} className="mt-3 w-full rounded-2xl bg-red-600 py-3 text-sm font-black text-white disabled:opacity-50">
-                    {spinning ? "Spinning..." : "Spin the Gift Wheel"}
+                  <button onClick={spin} disabled={spinning || !canSpinTree} className="mt-3 w-full rounded-2xl bg-red-600 py-3 text-sm font-black text-white disabled:opacity-50">
+                    {spinning ? "Spinning..." : memberName === activePlayer ? "Spin the Gift Wheel" : `Waiting for ${activePlayer || "a room member"}`}
                   </button>
                 </div>
               )}
@@ -1168,9 +1312,16 @@ export default function App() {
             <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-black"><Shield className="h-4 w-4 text-green-600" /> Who&apos;s the Grinch?</h2>
-                <button onClick={() => setShowRules((value) => !value)} className="text-[10px] font-black text-slate-600">
-                  {showRules ? "Hide Rules" : "Point Rules"}
-                </button>
+                <div className="flex items-center gap-2">
+                  <GameVoiceButton
+                    active={voiceGuideActive === "grinch"}
+                    label="Grinch game"
+                    onClick={() => toggleVoiceGuide("grinch", GAME_VOICE_GUIDES.grinch)}
+                  />
+                  <button onClick={() => setShowRules((value) => !value)} className="text-[10px] font-black text-slate-600">
+                    {showRules ? "Hide Rules" : "Point Rules"}
+                  </button>
+                </div>
               </div>
               {showRules && (
                 <div className="mt-3 grid grid-cols-2 gap-2">
@@ -1188,172 +1339,148 @@ export default function App() {
                         type="number"
                         value={grinchRules[key]}
                         onChange={(event) => setGrinchRules((prev) => ({ ...prev, [key]: Number(event.target.value) || 0 }))}
+                        min="0"
+                        max="10000"
+                        disabled={grinchPhase !== "setup" && grinchPhase !== "result"}
                         className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1 text-xs"
                       />
                     </label>
                   ))}
                 </div>
               )}
-              {grinchPhase === "setup" && (
-                <button onClick={startGrinch} className="mt-3 w-full rounded-xl bg-slate-900 py-2.5 text-xs font-black text-white">Assign Secret Roles</button>
+              {grinchError && <p role="alert" className="mt-3 rounded-xl bg-red-50 p-2 text-[10px] font-semibold text-red-700">{grinchError}</p>}
+              {grinchMyRole && grinchPhase !== "setup" && (
+                <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+                  Your private role on this phone: {grinchMyRole}
+                </p>
+              )}
+              {(grinchPhase === "setup" || grinchPhase === "result") && (
+                <button
+                  onClick={startGrinch}
+                  disabled={grinchBusy || !joinedRoom}
+                  className="mt-3 w-full rounded-xl bg-slate-900 py-2.5 text-xs font-black text-white disabled:opacity-50"
+                >
+                  {grinchBusy ? "Starting..." : grinchPhase === "result" ? "Start New Game" : "Assign Private Roles"}
+                </button>
               )}
               {grinchPhase === "reveal" && (
-                (() => {
-                  const revealNames = Object.keys(grinchRoles);
-                  const revealName = revealNames[grinchRevealIndex];
-                  const role = grinchRoles[revealName];
-                  return (
-                    <div className="mt-3 space-y-3 rounded-2xl border-2 border-dashed border-sky-300 bg-sky-50 p-4 text-center">
-                      <p className="text-[10px] font-black uppercase text-sky-700">
-                        Pass the phone to {revealName} ({grinchRevealIndex + 1}/{revealNames.length})
-                      </p>
-                      {!grinchSecretOpen ? (
-                        <button
-                          onClick={() => setGrinchSecretOpen(true)}
-                          className="w-full rounded-2xl bg-slate-900 py-4 text-sm font-black text-white"
-                        >
-                          Reveal My Secret Role
-                        </button>
-                      ) : (
-                        <div className="space-y-3">
-                          <div className={`rounded-2xl py-5 text-2xl font-black ${role === "Grinch" ? "bg-red-600 text-white" : role === "Santa" ? "bg-sky-600 text-white" : "bg-green-600 text-white"}`}>
-                            {role}
-                          </div>
-                          <button
-                            onClick={() => {
-                              setGrinchSecretOpen(false);
-                              if (grinchRevealIndex + 1 >= revealNames.length) {
-                                setGrinchPhase("grinch_turn");
-                              } else {
-                                setGrinchRevealIndex((index) => index + 1);
-                              }
-                            }}
-                            className="w-full rounded-xl border border-slate-300 bg-white py-2 text-xs font-black"
-                          >
-                            Hide &amp; Pass
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()
+                <div className="mt-3 space-y-3 rounded-2xl border-2 border-dashed border-sky-300 bg-sky-50 p-4 text-center">
+                  {!grinchMyRole ? (
+                    <p className="text-xs font-bold text-sky-800">Waiting for your private role from the room...</p>
+                  ) : grinchRoleSeen ? (
+                    <p className="text-xs font-bold text-sky-800">Your role is confirmed. Waiting for the other members.</p>
+                  ) : (
+                    <>
+                      <p className="text-[10px] font-black uppercase text-sky-700">Only your enrolled phone can see this role.</p>
+                      <div className={`rounded-2xl py-5 text-2xl font-black ${grinchMyRole === "Grinch" ? "bg-red-600 text-white" : grinchMyRole === "Santa" ? "bg-sky-600 text-white" : "bg-green-600 text-white"}`}>
+                        {grinchMyRole}
+                      </div>
+                      <button
+                        onClick={() => runGrinchAction("acknowledge_grinch_role")}
+                        disabled={grinchBusy}
+                        className="w-full rounded-xl bg-slate-900 py-2 text-xs font-black text-white disabled:opacity-50"
+                      >
+                        I&apos;ve Seen My Role
+                      </button>
+                    </>
+                  )}
+                </div>
               )}
               {grinchPhase === "grinch_turn" && (
-                (() => {
-                  const grinchName = Object.keys(grinchRoles).find((name) => grinchRoles[name] === "Grinch");
-                  return (
-                    <div className="mt-3 space-y-2 rounded-xl bg-red-50 p-3">
-                      <p className="text-xs font-black text-red-700">Pass the phone privately to {grinchName}</p>
+                <div className="mt-3 space-y-2 rounded-xl bg-red-50 p-3">
+                  {grinchMyRole !== "Grinch" ? (
+                    <p className="text-xs font-bold text-red-800">The Grinch is choosing a gift. Their identity stays secret.</p>
+                  ) : !grinchMyPlayer?.alive ? (
+                    <p className="text-xs font-bold text-red-800">You are out of this round.</p>
+                  ) : (
+                    <>
+                      <p className="text-xs font-black text-red-700">Choose a gift to steal. The owner stays secret.</p>
                       <select value={grinchStealTarget} onChange={(event) => setGrinchStealTarget(event.target.value)} className="w-full rounded-xl border border-red-200 px-3 py-2 text-xs">
                         <option value="">Choose a gift to steal</option>
-                        {players.filter((name) => name !== grinchName && grinchAlive[name] !== false).map((name) => <option key={name} value={name}>{name}&apos;s gift</option>)}
+                        {livingGrinchPlayers.filter((player) => player.userId !== grinchMyUserId).map((player) => <option key={player.userId} value={player.userId}>{player.name}&apos;s gift</option>)}
                       </select>
                       <button
-                        onClick={() => grinchStealTarget && setGrinchPhase("santa_turn")}
-                        disabled={!grinchStealTarget}
+                        onClick={() => runGrinchAction("steal_grinch_gift", grinchStealTarget)}
+                        disabled={!grinchStealTarget || grinchBusy}
                         className="w-full rounded-xl bg-red-600 py-2 text-xs font-black text-white disabled:opacity-50"
                       >
                         Steal Gift
                       </button>
-                    </div>
-                  );
-                })()
+                    </>
+                  )}
+                </div>
               )}
               {grinchPhase === "santa_turn" && (
-                (() => {
-                  const santaName = Object.keys(grinchRoles).find((name) => grinchRoles[name] === "Santa");
-                  return (
-                    <div className="mt-3 space-y-2 rounded-xl bg-sky-50 p-3">
-                      <p className="text-xs font-black text-sky-700">Pass the phone privately to {santaName}</p>
-                      <p className="text-[10px] text-slate-600">Choose who you think lost a gift. The stolen member stays hidden until voting ends.</p>
+                <div className="mt-3 space-y-2 rounded-xl bg-sky-50 p-3">
+                  {grinchMyRole !== "Santa" ? (
+                    <p className="text-xs font-bold text-sky-800">Santa is choosing someone to save. The stolen gift stays hidden.</p>
+                  ) : !grinchMyPlayer?.alive ? (
+                    <p className="text-xs font-bold text-sky-800">You are out of this round.</p>
+                  ) : (
+                    <>
+                      <p className="text-xs font-black text-sky-700">Choose who you think lost a gift.</p>
                       <select value={grinchSaveTarget} onChange={(event) => setGrinchSaveTarget(event.target.value)} className="w-full rounded-xl border border-sky-200 px-3 py-2 text-xs">
                         <option value="">Choose someone to save</option>
-                        {players.filter((name) => grinchAlive[name] !== false).map((name) => <option key={name} value={name}>{name}</option>)}
+                        {livingGrinchPlayers.map((player) => <option key={player.userId} value={player.userId}>{player.name}</option>)}
                       </select>
                       <button
-                        onClick={() => grinchSaveTarget && setGrinchPhase("vote")}
-                        disabled={!grinchSaveTarget}
+                        onClick={() => runGrinchAction("save_grinch_gift", grinchSaveTarget)}
+                        disabled={!grinchSaveTarget || grinchBusy}
                         className="w-full rounded-xl bg-sky-600 py-2 text-xs font-black text-white disabled:opacity-50"
                       >
                         Save This Member
                       </button>
-                    </div>
-                  );
-                })()
+                    </>
+                  )}
+                </div>
               )}
               {grinchPhase === "vote" && (
-                (() => {
-                  const alive = players.filter((name) => grinchAlive[name] !== false);
-                  const voter = alive[grinchVoteIndex];
-                  if (!voter) return null;
-                  return (
-                    <div className="mt-3 space-y-3 rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 p-4 text-center">
-                      <p className="text-[10px] font-black uppercase text-slate-600">
-                        Private ballot - pass phone to {voter} ({grinchVoteIndex + 1}/{alive.length})
-                      </p>
-                      {!grinchVoteSecretOpen ? (
-                        <button onClick={() => setGrinchVoteSecretOpen(true)} className="w-full rounded-xl bg-slate-900 py-3 text-xs font-black text-white">Open My Ballot</button>
-                      ) : (
-                        <>
-                          <select value={grinchVote} onChange={(event) => setGrinchVote(event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
-                            <option value="">Choose the Grinch</option>
-                            {alive.filter((name) => name !== voter).map((name) => <option key={name} value={name}>{name}</option>)}
-                          </select>
-                          <button onClick={confirmGrinchBallot} disabled={!grinchVote} className="w-full rounded-xl bg-red-600 py-2 text-xs font-black text-white disabled:opacity-50">Lock &amp; Hide Vote</button>
-                        </>
-                      )}
-                    </div>
-                  );
-                })()
-              )}
-              {/* Legacy reveal is completed above; below is the private vote result. */}
-              {grinchPhase === "old_night" && (
-                <div className="mt-3 space-y-2 rounded-xl bg-slate-50 p-3">
-                  <select value={grinchVote} onChange={(event) => setGrinchVote(event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
-                    <option value="">Choose a suspect</option>
-                    {players.map((name) => <option key={name} value={name}>{name}</option>)}
-                  </select>
-                  <button onClick={resolveGrinchVote} className="w-full rounded-xl bg-red-600 py-2 text-xs font-black text-white">Lock Vote</button>
+                <div className="mt-3 space-y-3 rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 p-4 text-center">
+                  {!grinchMyPlayer?.alive ? (
+                    <p className="text-xs font-bold text-slate-600">You are out of this round and cannot vote.</p>
+                  ) : grinchVoteSubmitted ? (
+                    <p className="text-xs font-bold text-slate-700">Your private vote is locked. Waiting for the other members.</p>
+                  ) : (
+                    <>
+                      <p className="text-[10px] font-black uppercase text-slate-600">Cast your private vote from your own phone.</p>
+                      <select value={grinchVote} onChange={(event) => setGrinchVote(event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+                        <option value="">Choose the Grinch</option>
+                        {livingGrinchPlayers.filter((player) => player.userId !== grinchMyUserId).map((player) => <option key={player.userId} value={player.userId}>{player.name}</option>)}
+                      </select>
+                      <button
+                        onClick={() => runGrinchAction("submit_grinch_vote", grinchVote)}
+                        disabled={!grinchVote || grinchBusy}
+                        className="w-full rounded-xl bg-red-600 py-2 text-xs font-black text-white disabled:opacity-50"
+                      >
+                        Lock My Vote
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
               {grinchPhase === "result" && (
                 <div className="mt-3 space-y-3">
-                  <div className={`rounded-2xl p-3 text-xs font-black ${grinchRoundSummary?.caughtGrinch ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>
-                    {grinchRoundSummary?.caughtGrinch
+                  <div className={`rounded-2xl p-3 text-xs font-black ${grinchGame?.result?.caughtGrinch ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>
+                    {grinchGame?.result?.caughtGrinch
                       ? "Members win - the Grinch was caught!"
-                      : grinchRoundSummary?.suspects?.length > 1
+                      : grinchGame?.result?.suspects?.length > 1
                       ? "Tie vote - the Grinch survives!"
                       : "The Grinch survives!"}
-                    {grinchRoundSummary?.wrongVoteTarget && ` Wrongly voted out: ${grinchRoundSummary.wrongVoteTarget}`}
-                    {grinchRoundSummary?.stolenTarget && ` Stolen gift: ${grinchRoundSummary.stolenTarget}${grinchRoundSummary.saved ? " - saved by Santa" : " - gift lost"}`}
+                    {` The Grinch was ${grinchGame?.result?.grinchName || "revealed"}!`}
+                    {grinchGame?.result?.wrongVoteTarget && ` Wrongly voted out: ${grinchGame.result.wrongVoteTarget}`}
+                    {grinchGame?.result?.stolenTarget && ` Stolen gift: ${grinchGame.result.stolenTarget}${grinchGame.result.saved ? " - saved by Santa" : " - gift lost"}`}
                   </div>
                   <div className="rounded-2xl border border-slate-200 p-2">
-                    <p className="mb-2 text-[10px] font-black uppercase text-slate-500">Point Table - Round {grinchRound}</p>
-                    {[...players]
-                      .sort((a, b) => (grinchPointTable[b] || 0) - (grinchPointTable[a] || 0))
-                      .map((name) => (
-                        <div key={name} className="flex justify-between border-t border-slate-100 py-1.5 text-xs">
-                          <span className={grinchAlive[name] === false ? "text-slate-400 line-through" : "font-bold"}>{name}</span>
-                          <b>{grinchPointTable[name] || 0} pts</b>
+                    <p className="mb-2 text-[10px] font-black uppercase text-slate-500">Point Table - Round {grinchGame?.round || 1}</p>
+                    {[...grinchPlayers]
+                      .sort((a, b) => b.points - a.points)
+                      .map((player) => (
+                        <div key={player.userId} className="flex justify-between border-t border-slate-100 py-1.5 text-xs">
+                          <span className={player.alive ? "font-bold" : "text-slate-400 line-through"}>{player.name}</span>
+                          <b>{player.points} pts</b>
                         </div>
                       ))}
                   </div>
-                  <button
-                    onClick={() => {
-                      setGrinchRound((round) => round + 1);
-                      setGrinchAlive(Object.fromEntries(players.map((name) => [name, grinchAlive[name] !== false])));
-                      setGrinchStealTarget("");
-                      setGrinchSaveTarget("");
-                      setGrinchBallots({});
-                      setGrinchVoteIndex(0);
-                      setGrinchVoteSecretOpen(false);
-                      setGrinchRoundSummary(null);
-                      setGrinchPhase("grinch_turn");
-                    }}
-                    className="w-full rounded-xl bg-green-600 py-2.5 text-xs font-black text-white"
-                  >
-                    Start Round {grinchRound + 1}
-                  </button>
                 </div>
               )}
             </section>
@@ -1374,7 +1501,14 @@ export default function App() {
                     {" "}Room races sync across members&apos; phones.
                   </p>
                 </div>
-                <span className="text-2xl" aria-hidden="true">🎅</span>
+                <div className="flex flex-col items-center gap-1">
+                  <GameVoiceButton
+                    active={voiceGuideActive === "snakes"}
+                    label="Snakes and Ladders"
+                    onClick={() => toggleVoiceGuide("snakes", GAME_VOICE_GUIDES.snakes)}
+                  />
+                  <span className="text-2xl" aria-hidden="true">🎅</span>
+                </div>
               </div>
 
               {(!activeSnakeGame || activeSnakeGame.status === "finished") && (
@@ -1455,16 +1589,16 @@ export default function App() {
                           key={tile}
                           title={ladder ? `Ladder: climb to ${ladder}` : snake ? `Snake: slide to ${snake}` : `Tile ${tile}`}
                           aria-label={ladder ? `Tile ${tile}, ladder to ${ladder}` : snake ? `Tile ${tile}, snake to ${snake}` : `Tile ${tile}`}
-                          className={`relative flex aspect-square min-w-0 flex-col items-center justify-between border border-green-200/70 p-0.5 text-[8px] font-black ${cellTheme}`}
+                          className={`snake-tile relative flex aspect-square min-w-0 flex-col items-center justify-between border border-green-200/70 p-0.5 font-black ${ladder ? "snake-ladder-tile" : snake ? "snake-snake-tile" : tile === 1 ? "snake-start-tile" : tile === 100 ? "snake-finish-tile" : ""} ${cellTheme}`}
                         >
-                          <span>{tile}</span>
-                          {(ladder || snake) && <span className="text-[7px]">{ladder ? `🎁↑${ladder}` : `🐍↓${snake}`}</span>}
-                          {tile === 100 && <span aria-hidden="true">🎄</span>}
+                          <span className="snake-tile-number relative z-20">{tile}</span>
+                          {(ladder || snake) && <span className="snake-tile-effect relative z-20">{ladder ? `🪜↑${ladder}` : `🐍↓${snake}`}</span>}
+                          {(tile === 1 || tile === 100) && <span className="relative z-20" aria-hidden="true">{tile === 1 ? "🎁" : "🎄"}</span>}
                           {playersOnTile.length > 0 && (
-                            <span className="absolute bottom-0.5 flex max-w-full flex-wrap justify-center gap-0.5">
+                            <span className="absolute bottom-0.5 z-20 flex max-w-full flex-wrap justify-center gap-0.5">
                               {playersOnTile.slice(0, 4).map(({ name, index }) => (
-                                <span key={name} title={name} className={`flex h-3 w-3 items-center justify-center rounded-full text-[6px] text-white ${SNAKE_TOKEN_COLORS[index % SNAKE_TOKEN_COLORS.length]}`}>
-                                  {name.slice(0, 1).toUpperCase()}
+                                <span key={name} title={name} className={`snake-token flex h-3 w-3 items-center justify-center rounded-full text-[6px] text-white ${SNAKE_TOKEN_COLORS[index % SNAKE_TOKEN_COLORS.length]}`}>
+                                  {name === SANTA_BOT_NAME ? "🤖" : name.slice(0, 1).toUpperCase()}
                                 </span>
                               ))}
                             </span>
@@ -1472,6 +1606,51 @@ export default function App() {
                         </div>
                       );
                     })}
+                    <svg className="snake-links pointer-events-none absolute inset-0 z-10 h-full w-full" viewBox="0 0 100 100" aria-hidden="true">
+                      {Object.entries(SNAKE_LADDERS.ladders).map(([startTile, endTile]) => {
+                        const start = getSnakeTilePoint(Number(startTile));
+                        const end = getSnakeTilePoint(endTile);
+                        const dx = end.x - start.x;
+                        const dy = end.y - start.y;
+                        const length = Math.hypot(dx, dy) || 1;
+                        const offsetX = -(dy / length) * 1.1;
+                        const offsetY = (dx / length) * 1.1;
+                        const railOneStart = `${start.x + offsetX},${start.y + offsetY}`;
+                        const railOneEnd = `${end.x + offsetX},${end.y + offsetY}`;
+                        const railTwoStart = `${start.x - offsetX},${start.y - offsetY}`;
+                        const railTwoEnd = `${end.x - offsetX},${end.y - offsetY}`;
+                        return (
+                          <g key={`ladder-${startTile}`}>
+                            <path d={`M${railOneStart} L${railOneEnd} M${railTwoStart} L${railTwoEnd}`} fill="none" stroke="#92400e" strokeLinecap="round" strokeWidth="2.2" opacity="0.8" />
+                            {[0.2, 0.4, 0.6, 0.8].map((step) => (
+                              <line
+                                key={step}
+                                x1={start.x + dx * step + offsetX}
+                                y1={start.y + dy * step + offsetY}
+                                x2={start.x + dx * step - offsetX}
+                                y2={start.y + dy * step - offsetY}
+                                stroke="#facc15"
+                                strokeWidth="1.2"
+                                opacity="0.95"
+                              />
+                            ))}
+                          </g>
+                        );
+                      })}
+                      {Object.entries(SNAKE_LADDERS.snakes).map(([startTile, endTile]) => {
+                        const start = getSnakeTilePoint(Number(startTile));
+                        const end = getSnakeTilePoint(endTile);
+                        const control = `${(start.x + end.x) / 2 + 5},${(start.y + end.y) / 2}`;
+                        const path = `M${start.x},${start.y} Q${control} ${end.x},${end.y}`;
+                        return (
+                          <g key={`snake-${startTile}`}>
+                            <path d={path} fill="none" stroke="#7f1d1d" strokeLinecap="round" strokeWidth="3.2" opacity="0.55" />
+                            <path d={path} fill="none" stroke="#ef4444" strokeLinecap="round" strokeWidth="1.8" opacity="0.9" />
+                            <circle cx={start.x} cy={start.y} r="1.6" fill="#991b1b" />
+                          </g>
+                        );
+                      })}
+                    </svg>
                   </div>
 
                   <div className="mt-3 grid grid-cols-[auto_1fr] items-center gap-3">
@@ -1481,9 +1660,20 @@ export default function App() {
                     <div className="min-w-0">
                       <p className="text-xs font-black text-green-900">
                         {activeSnakeGame.status === "finished"
-                          ? `${activeSnakeGame.winner} wins!`
-                          : `Turn: ${activeSnakeGame.players[activeSnakeGame.turnIndex]}`}
+                        ? `${activeSnakeGame.winner} wins!`
+                        : gameMode === "solo" && activeSnakePlayer === SANTA_BOT_NAME
+                        ? activeSnakeGame.botPending ? "Santa Bot is thinking..." : "Santa Bot is rolling..."
+                        : gameMode === "solo"
+                        ? `Your turn: ${activeSnakePlayer}`
+                        : memberName === activeSnakePlayer
+                        ? `Your turn: ${activeSnakePlayer}`
+                        : `Waiting for ${activeSnakePlayer}`}
                       </p>
+                      {gameMode === "solo" && activeSnakeGame.status === "playing" && (
+                        <p className="mt-1 text-[9px] text-slate-500">
+                          {activeSnakeGame.botPending ? "Santa Bot is thinking, then its roll will appear here." : "Santa Bot takes a turn right after you."}
+                        </p>
+                      )}
                       <p role="status" aria-live="polite" className="mt-1 text-[10px] text-slate-600">{activeSnakeGame.lastEvent}</p>
                     </div>
                   </div>
@@ -1493,7 +1683,7 @@ export default function App() {
                       <div key={name} className="flex items-center justify-between rounded-xl bg-white/80 px-2 py-1.5 text-[10px]">
                         <span className="flex min-w-0 items-center gap-1.5 font-bold">
                           <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${SNAKE_TOKEN_COLORS[index % SNAKE_TOKEN_COLORS.length]}`} />
-                          <span className="truncate">{name}</span>
+                          <span className="truncate">{name === SANTA_BOT_NAME ? "🤖 Santa Bot" : name}</span>
                         </span>
                         <b>{activeSnakeGame.positions[name] || 0}/100</b>
                       </div>
@@ -1501,17 +1691,30 @@ export default function App() {
                   </div>
                   <p className="mt-2 text-center text-[9px] font-semibold text-slate-500">🎁 Ladders climb · 🐍 Snakes slide · Roll exactly to land on 100</p>
                   {activeSnakeGame.status === "playing" ? (
-                    <button
-                      type="button"
-                      onClick={rollSnakeDice}
-                      disabled={snakeRolling}
-                      className="mt-3 w-full rounded-xl bg-green-700 py-3 text-sm font-black text-white disabled:opacity-60"
-                    >
-                      {snakeRolling ? "Rolling..." : "🎲 Roll the Dice"}
-                    </button>
+                    <>
+                      {!canRollSnake && (
+                        <p className="mt-2 text-center text-[10px] font-bold text-amber-800">
+                          {gameMode === "solo" && activeSnakePlayer === SANTA_BOT_NAME
+                            ? activeSnakeGame.botPending ? "Santa Bot is thinking..." : "Santa Bot is taking its turn."
+                            : `Only ${activeSnakePlayer} can roll from their enrolled phone.`}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={rollSnakeDice}
+                        disabled={snakeRolling || !canRollSnake}
+                        className="mt-3 w-full rounded-xl bg-green-700 py-3 text-sm font-black text-white disabled:opacity-60"
+                      >
+                        {snakeRolling ? "Rolling..." : activeSnakeGame.botPending ? "Santa Bot is thinking..." : "🎲 Roll the Dice"}
+                      </button>
+                    </>
                   ) : (
                     <p className="mt-3 rounded-xl bg-green-100 p-3 text-center text-xs font-black text-green-800">
-                      {players.includes(activeSnakeGame.winner) ? "Winner earns 50 room points." : "Join a room as a member to save leaderboard points."}
+                      {activeSnakeGame.winner === SANTA_BOT_NAME
+                        ? "Santa Bot won this race. Try again!"
+                        : players.includes(activeSnakeGame.winner)
+                        ? "Winner earns 50 room points."
+                        : "Join a room as a member to save leaderboard points."}
                     </p>
                   )}
                 </div>
