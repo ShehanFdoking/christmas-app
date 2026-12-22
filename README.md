@@ -4,6 +4,8 @@ Holiday Room is a Vite + React app. Room membership and shared game data are sto
 
 The roster, scoreboard, planning data, and tree race synchronize across devices. The Grinch secret-role, steal, save, and vote sequence is currently local to one device; keep that round on one device until private multiplayer role support is added.
 
+Play includes Solo quiz and This or That games, plus a Couples Match. Couples Match is pass-and-play on one device so answers stay private; only the final match points sync to the room scoreboard.
+
 ## Local development
 
 1. Install dependencies with `npm install`.

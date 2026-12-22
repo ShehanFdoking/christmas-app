@@ -119,6 +119,7 @@ export default function App() {
     new URLSearchParams(window.location.search).has("room") ? EMPTY_DATA : loadData()
   ));
   const [tab, setTab] = useState("play");
+  const [gameMode, setGameMode] = useState("group");
   const [toast, setToast] = useState("");
   const [now, setNow] = useState(Date.now());
 
@@ -158,6 +159,9 @@ export default function App() {
   const [quizDone, setQuizDone] = useState(false);
   const [totIndex, setTotIndex] = useState(0);
   const [totChoice, setTotChoice] = useState("");
+  const [couplePlayerA, setCouplePlayerA] = useState("");
+  const [couplePlayerB, setCouplePlayerB] = useState("");
+  const [coupleGame, setCoupleGame] = useState(null);
 
   const [pollQuestionDraft, setPollQuestionDraft] = useState("");
   const [pollOptionDraft, setPollOptionDraft] = useState("");
@@ -642,6 +646,61 @@ export default function App() {
     }
   };
 
+  const selectedCouplePlayerA = players.includes(couplePlayerA) ? couplePlayerA : players[0] || "";
+  const selectedCouplePlayerB = players.includes(couplePlayerB) && couplePlayerB !== selectedCouplePlayerA
+    ? couplePlayerB
+    : players.find((name) => name !== selectedCouplePlayerA) || "";
+
+  const startCoupleGame = () => {
+    if (!selectedCouplePlayerA || !selectedCouplePlayerB) {
+      notify("Enroll two different players to start the couples game.");
+      return;
+    }
+    setCouplePlayerA(selectedCouplePlayerA);
+    setCouplePlayerB(selectedCouplePlayerB);
+    setCoupleGame({
+      first: selectedCouplePlayerA,
+      second: selectedCouplePlayerB,
+      questionIndex: 0,
+      turn: "first",
+      firstChoice: null,
+      matches: 0,
+      phase: "playing",
+    });
+  };
+
+  const chooseCoupleOption = (choice) => {
+    if (!coupleGame || coupleGame.phase !== "playing") return;
+    if (coupleGame.turn === "first") {
+      setCoupleGame({ ...coupleGame, firstChoice: choice, turn: "second" });
+      return;
+    }
+
+    const matches = coupleGame.matches + (coupleGame.firstChoice === choice ? 1 : 0);
+    if (coupleGame.questionIndex === THIS_OR_THAT.length - 1) {
+      const points = matches * 10;
+      setCoupleGame({ ...coupleGame, matches, phase: "result" });
+      setData((prev) => ({
+        ...prev,
+        scores: {
+          ...prev.scores,
+          [coupleGame.first]: (prev.scores[coupleGame.first] || 0) + points,
+          [coupleGame.second]: (prev.scores[coupleGame.second] || 0) + points,
+        },
+      }));
+      notify(`${coupleGame.first} and ${coupleGame.second} each earned ${points} points.`);
+      return;
+    }
+
+    setCoupleGame({
+      ...coupleGame,
+      questionIndex: coupleGame.questionIndex + 1,
+      turn: "first",
+      firstChoice: null,
+      matches,
+    });
+  };
+
   const addPollOption = () => {
     const label = pollOptionDraft.trim();
     if (!label) return;
@@ -994,6 +1053,26 @@ export default function App() {
 
         {tab === "play" && (
           <main className="space-y-3">
+            <nav aria-label="Game modes" className="grid grid-cols-3 gap-2">
+              {[
+                ["group", "Group"],
+                ["solo", "Solo"],
+                ["couples", "Couples"],
+              ].map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={gameMode === mode}
+                  onClick={() => setGameMode(mode)}
+                  className={`rounded-xl border py-2 text-xs font-black ${gameMode === mode ? "border-red-600 bg-red-50 text-red-700" : "border-slate-200 bg-white"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+
+            {gameMode === "group" && (
+              <>
             <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-black"><Gift className="h-4 w-4 text-red-600" /> Spin-to-Fill Tree</h2>
@@ -1257,9 +1336,14 @@ export default function App() {
                 </div>
               )}
             </section>
+              </>
+            )}
 
+            {gameMode === "solo" && (
+              <>
             <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
-              <h2 className="text-sm font-black">Naughty or Nice Quiz</h2>
+              <h2 className="text-sm font-black">Solo: Naughty or Nice Quiz</h2>
+              <p className="mt-1 text-[10px] text-slate-500">Play on your own. Enrolled players earn 25 room points for finishing.</p>
               {!quizDone ? (
                 <div className="mt-3 space-y-2">
                   <p className="text-xs font-bold">{QUIZ[quizStep].question}</p>
@@ -1273,13 +1357,102 @@ export default function App() {
             </section>
 
             <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
-              <h2 className="text-sm font-black">This or That</h2>
+              <h2 className="text-sm font-black">Solo: This or That</h2>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 {THIS_OR_THAT[totIndex].map((option) => (
                   <button key={option} onClick={() => { setTotChoice(option); setTotIndex((totIndex + 1) % THIS_OR_THAT.length); }} className={`rounded-xl border px-2 py-4 text-xs font-black ${totChoice === option ? "border-red-600 bg-red-50" : "border-slate-200"}`}>{option}</button>
                 ))}
               </div>
             </section>
+              </>
+            )}
+
+            {gameMode === "couples" && (
+              <section className="rounded-3xl border border-rose-200 bg-white p-4 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-black">Christmas Couple Match</h2>
+                  <span className="text-lg" aria-hidden="true">💞</span>
+                </div>
+                <p className="mt-1 text-[10px] text-slate-500">
+                  Pass one phone between two enrolled players. Answers stay on this device until both have answered.
+                </p>
+                {!coupleGame || coupleGame.phase === "result" ? (
+                  <>
+                    {players.length < 2 ? (
+                      <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-bold text-amber-800">
+                        Enroll at least two people in this room to play together.
+                      </p>
+                    ) : (
+                      <div className="mt-3 grid grid-cols-2 gap-2">
+                        <label className="text-[10px] font-bold text-slate-600">
+                          Player one
+                          <select
+                            value={selectedCouplePlayerA}
+                            onChange={(event) => setCouplePlayerA(event.target.value)}
+                            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900"
+                          >
+                            {players.map((name) => <option key={name} value={name}>{name}</option>)}
+                          </select>
+                        </label>
+                        <label className="text-[10px] font-bold text-slate-600">
+                          Player two
+                          <select
+                            value={selectedCouplePlayerB}
+                            onChange={(event) => setCouplePlayerB(event.target.value)}
+                            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900"
+                          >
+                            {players.filter((name) => name !== selectedCouplePlayerA).map((name) => <option key={name} value={name}>{name}</option>)}
+                          </select>
+                        </label>
+                      </div>
+                    )}
+                    {coupleGame?.phase === "result" && (
+                      <div className="mt-3 rounded-2xl bg-rose-50 p-4 text-center">
+                        <p className="text-lg font-black text-rose-800">{coupleGame.matches}/{THIS_OR_THAT.length} matches</p>
+                        <p className="mt-1 text-xs text-rose-700">
+                          {coupleGame.first} and {coupleGame.second} each earned {coupleGame.matches * 10} points.
+                        </p>
+                      </div>
+                    )}
+                    {players.length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={startCoupleGame}
+                        className="mt-3 w-full rounded-xl bg-rose-600 py-2.5 text-xs font-black text-white"
+                      >
+                        {coupleGame?.phase === "result" ? "Play Again" : "Start Couple Match"}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <div className="mt-3 space-y-3">
+                    <div className="rounded-2xl bg-rose-50 p-3 text-center">
+                      <p className="text-[10px] font-black uppercase text-rose-700">
+                        Question {coupleGame.questionIndex + 1} of {THIS_OR_THAT.length}
+                      </p>
+                      <p className="mt-1 text-xs font-bold">
+                        {coupleGame.turn === "first" ? coupleGame.first : coupleGame.second}, choose privately
+                      </p>
+                      {coupleGame.turn === "second" && (
+                        <p className="mt-1 text-[10px] text-slate-600">First answer locked. Please don&apos;t reveal it.</p>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {THIS_OR_THAT[coupleGame.questionIndex].map((option, index) => (
+                        <button
+                          key={option}
+                          type="button"
+                          onClick={() => chooseCoupleOption(index)}
+                          className="rounded-xl border border-rose-200 bg-white px-2 py-4 text-xs font-black"
+                        >
+                          {option}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
           </main>
         )}
 
